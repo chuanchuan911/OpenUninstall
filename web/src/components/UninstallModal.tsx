@@ -45,11 +45,15 @@ export function UninstallModal({
   const [step, setStep] = useState<Step>("confirm");
   const [silent, setSilent] = useState(initialSilent);
   const [autoScanJunk, setAutoScanJunk] = useState(defaultAutoScanJunk);
+  const [confirmProtected, setConfirmProtected] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [result, setResult] = useState<UninstallBatchResult | null>(null);
   const [selectedJunkIds, setSelectedJunkIds] = useState<Set<string>>(new Set());
   const [cleaning, setCleaning] = useState(false);
   const [cleanResult, setCleanResult] = useState<CleanJunkResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const protectedApps = useMemo(() => apps.filter((a) => a.isProtected), [apps]);
 
   const totalSizeKb = useMemo(
     () => apps.reduce((acc, a) => acc + Math.max(0, a.sizeKb), 0),
@@ -191,6 +195,35 @@ export function UninstallModal({
                   onChange={setAutoScanJunk}
                 />
               </div>
+
+              {protectedApps.length > 0 && (
+                <div
+                  className="rounded-xl border p-3.5 space-y-2.5"
+                  style={{
+                    backgroundColor: "var(--danger-soft)",
+                    borderColor: "color-mix(in srgb, var(--danger) 40%, transparent)",
+                  }}
+                >
+                  <div className="flex items-start gap-2 text-[12.5px]" style={{ color: "var(--danger)" }}>
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-semibold">包含受系统标记保护的程序</div>
+                      <div className="text-[11.5px] mt-0.5 opacity-90">
+                        {protectedApps.map((a) => a.name).join("、")} 被系统标记为受保护组件，卸载可能影响部分 Windows 功能。
+                      </div>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-[12px] cursor-pointer" style={{ color: "var(--ink-primary)" }}>
+                    <input
+                      type="checkbox"
+                      checked={confirmProtected}
+                      onChange={(e) => setConfirmProtected(e.target.checked)}
+                      className="accent-red-500"
+                    />
+                    <span>我已了解风险，确认卸载上述受保护程序</span>
+                  </label>
+                </div>
+              )}
 
               <div className="flex items-center gap-2 text-[12px]" style={{ color: "var(--ink-muted)" }}>
                 <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: "var(--success)" }} />
@@ -367,14 +400,34 @@ export function UninstallModal({
               </button>
               <button
                 type="button"
+                disabled={protectedApps.length > 0 && !confirmProtected}
                 onClick={startUninstall}
-                className="h-9 px-4.5 rounded-xl text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer"
+                className="h-9 px-4.5 rounded-xl text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                 style={{ backgroundColor: "var(--danger)", color: "#ffffff" }}
               >
                 <Zap className="w-3.5 h-3.5" />
                 <span>开始卸载</span>
               </button>
             </>
+          )}
+
+          {step === "running" && (
+            <button
+              type="button"
+              disabled={cancelling}
+              onClick={() => {
+                setCancelling(true);
+                bridge.cancelUninstall().catch(() => {});
+              }}
+              className="h-9 px-4 rounded-xl border text-[12.5px] font-medium cursor-pointer disabled:opacity-45"
+              style={{
+                backgroundColor: "var(--bg-control)",
+                borderColor: "var(--hairline)",
+                color: "var(--ink-secondary)",
+              }}
+            >
+              {cancelling ? "正在停止等待…" : "停止等待 / 跳过"}
+            </button>
           )}
 
           {step === "result" && (

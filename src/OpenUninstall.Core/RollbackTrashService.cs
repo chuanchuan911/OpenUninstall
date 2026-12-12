@@ -157,10 +157,14 @@ public static class RollbackTrashService
         var leaf = CorePaths.SanitizeFileName(Path.GetFileName(canonical));
         savedPath = Path.Combine(trashDir, $"{index}_{leaf}");
 
-        if (isDir && SafetyGate.IsReparsePoint(canonical))
+        // 符号链接 / 联接点（目录或文件）：只解除链接本身，绝不跟随删除目标数据
+        if (SafetyGate.IsReparsePoint(canonical))
         {
             savedPath = string.Empty;
-            return RemoveDirectorySafe(canonical);
+            if (isDir)
+                return RemoveDirectorySafe(canonical);
+            try { File.Delete(canonical); return true; }
+            catch { return false; }
         }
 
         // 同盘原子移动优先
@@ -178,7 +182,18 @@ public static class RollbackTrashService
         }
 
         if (isDir)
-            return CopyDirectoryNoFollow(canonical, savedPath) && RemoveDirectorySafe(canonical);
+        {
+            var copied = CopyDirectoryNoFollow(canonical, savedPath);
+            if (!copied)
+            {
+                // 复制失败时清理半成品备份，绝不触碰原目录
+                RemoveDirectorySafe(savedPath);
+                savedPath = string.Empty;
+                return false;
+            }
+            // 复制已完整落盘：即使后续删除原目录时部分文件被占用，仍保留 savedPath 以便调用方写入 manifest.json 供回滚
+            return RemoveDirectorySafe(canonical);
+        }
 
         try
         {
@@ -189,6 +204,10 @@ public static class RollbackTrashService
         }
         catch
         {
+            if (!File.Exists(canonical) && File.Exists(savedPath))
+                return true;
+            try { if (File.Exists(savedPath)) File.Delete(savedPath); } catch { }
+            savedPath = string.Empty;
             return false;
         }
     }

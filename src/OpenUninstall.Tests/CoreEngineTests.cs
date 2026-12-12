@@ -171,4 +171,93 @@ public class CoreEngineTests
         Assert.True(apps.Count >= 10, $"Expected >=10 apps, got {apps.Count}");
         Assert.Contains(apps, a => a.UninstallPossible);
     }
+
+    [Fact]
+    public void SafetyGate_BlocksExpandedCriticalContainersAndDefenseInDepthRegDelete()
+    {
+        // 新增受保护目录红线
+        Assert.False(SafetyGate.CheckPath(@"C:\Program Files\Common Files", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\ProgramData\Microsoft", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\ProgramData\Package Cache\foo", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), true).Allowed);
+        Assert.False(SafetyGate.CheckPath(CorePaths.TrashRootDir, true).Allowed);
+        Assert.False(SafetyGate.CheckPath(Path.Combine(CorePaths.BackupRootDir, "a.json"), true).Allowed);
+
+        // 新增受保护注册表红线
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Classes", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKCU\Software\Classes", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Policies\Microsoft", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKCU\Environment", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKCR\exefile", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKCU\Software\OpenUninstall\..\Microsoft", true).Allowed);
+
+        // 纵深防御：底层 DeleteKeyTree 自身拒绝系统关键键
+        Assert.False(RegBackupService.DeleteKeyTree(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet", allowReal: true));
+        Assert.False(RegBackupService.DeleteKeyTree(@"HKEY_LOCAL_MACHINE\SOFTWARE\Classes", allowReal: true));
+    }
+
+    [Fact]
+    public void SafetyGate_BlocksNtfsJunctionEscapeToWindows()
+    {
+        var testRoot = Path.Combine(SafetyGate.SandboxDir, "junction_escape_test");
+        var juncPath = Path.Combine(testRoot, "win_link");
+        Directory.CreateDirectory(testRoot);
+        try
+        {
+            if (Directory.Exists(juncPath))
+                RollbackTrashService.RemoveDirectorySafe(juncPath);
+
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{juncPath}\" \"C:\\Windows\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var p = System.Diagnostics.Process.Start(psi)!;
+            p.WaitForExit(5000);
+            Assert.Equal(0, p.ExitCode);
+            Assert.True(SafetyGate.IsReparsePoint(juncPath));
+
+            // 通过沙箱内联接点指向 C:\Windows\System32 必须被永久拒绝（即使 allowReal=true）
+            var escapedTarget = Path.Combine(juncPath, "System32", "notepad.exe");
+            var vReal = SafetyGate.CheckPath(escapedTarget, allowReal: true);
+            Assert.False(vReal.Allowed);
+            var vSandbox = SafetyGate.CheckPath(escapedTarget, allowReal: false);
+            Assert.False(vSandbox.Allowed);
+
+            // 删除联接点本身只解绑不穿透
+            Assert.True(RollbackTrashService.RemoveDirectorySafe(juncPath));
+            Assert.False(Directory.Exists(juncPath));
+            Assert.True(Directory.Exists(@"C:\Windows\System32"));
+        }
+        finally
+        {
+            RollbackTrashService.RemoveDirectorySafe(testRoot);
+        }
+    }
+
+    [Fact]
+    public async Task BcuEngine_NeverAutoChecksJunkForStillInstalledApp()
+    {
+        var engine = new BcuEngineService();
+        var apps = await engine.ListAppsAsync(forceRefresh: true);
+        var target = apps.FirstOrDefault(a =>
+            a.Source == "Win32" &&
+            !string.IsNullOrWhiteSpace(a.InstallLocation) &&
+            Directory.Exists(a.InstallLocation) &&
+            !string.IsNullOrWhiteSpace(a.RegistryPath));
+        Assert.NotNull(target);
+
+        var junk = await engine.ScanJunkByAppIdsAsync(new[] { target!.Id });
+        // 目标程序尚未卸载：绝不能默认勾选任何项，也不能将活动安装目录标为 SafetyAllowed=true
+        Assert.DoesNotContain(junk, j => j.DefaultChecked);
+        var canonInstall = SafetyGate.CanonicalizePath(target.InstallLocation);
+        Assert.DoesNotContain(junk, j =>
+            j.SafetyAllowed &&
+            j.Kind is "dir" or "file" &&
+            SafetyGate.PathHasPrefix(SafetyGate.CanonicalizePath(j.Path), canonInstall));
+    }
 }

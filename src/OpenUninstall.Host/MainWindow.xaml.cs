@@ -145,6 +145,17 @@ public partial class MainWindow : Window
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            core.Settings.AreHostObjectsAllowed = false;
+
+            // 防止拖拽外部文件或意外链接导航离开本地应用沙箱
+            core.NavigationStarting += (_, navArgs) =>
+            {
+                var uri = navArgs.Uri ?? "";
+                var dev = Environment.GetEnvironmentVariable("OU_DEV_URL");
+                var allowedDev = !string.IsNullOrWhiteSpace(dev) && uri.StartsWith(dev, StringComparison.OrdinalIgnoreCase);
+                if (!uri.StartsWith("https://app.local/", StringComparison.OrdinalIgnoreCase) && !allowedDev)
+                    navArgs.Cancel = true;
+            };
 
             // 注册独立图标主机拦截器（不绑定磁盘目录，确保 WebResourceRequested 100% 接管）：https://icons.openuninstall.local/icon?id=...
             core.AddWebResourceRequestedFilter("https://icons.openuninstall.local/*", CoreWebView2WebResourceContext.All);
@@ -336,9 +347,16 @@ public partial class MainWindow : Window
                     var exePath = Environment.ProcessPath;
                     if (!string.IsNullOrWhiteSpace(exePath))
                     {
-                        Process.Start(new ProcessStartInfo(exePath) { UseShellExecute = true, Verb = "runas" });
-                        SendResponse(reqId, true);
-                        Close();
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo(exePath) { UseShellExecute = true, Verb = "runas" });
+                            SendResponse(reqId, true);
+                            Close();
+                        }
+                        catch (System.ComponentModel.Win32Exception wex) when (wex.NativeErrorCode == 1223)
+                        {
+                            SendResponse(reqId, false, null, "已取消管理员提权");
+                        }
                     }
                     else SendResponse(reqId, false, null, "无法定位主程序路径");
                     break;
@@ -373,6 +391,13 @@ public partial class MainWindow : Window
                     var res = await _engine.UninstallBatchAsync(ids, silent, autoJunk, allowReal: true,
                         ev => PushEvent("progress", ev));
                     SendResponse(reqId, true, res);
+                    break;
+                }
+
+                case "apps.cancelUninstall":
+                {
+                    _engine.CancelActiveUninstallWait();
+                    SendResponse(reqId, true);
                     break;
                 }
 

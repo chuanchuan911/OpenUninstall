@@ -6,17 +6,25 @@ namespace OpenUninstall.Core;
 
 /// <summary>
 /// 基于 Win32 Job Object 的进程树启动与等待器：
-/// 解决 NSIS (Au_.exe) / Inno Setup (_isetup) 等自复制卸载器父进程提前退出导致的竞态问题，
-/// 并在遇到 ERROR_ELEVATION_REQUIRED (740) 时自动回退到 UAC 提权执行。
+/// 1) 解决 NSIS (Au_.exe) / Inno Setup (_isetup) 等自复制卸载器父进程提前退出导致的竞态问题
+/// 2) 主进程退出后检查残留子进程，自动忽略卸载器弹出的浏览器反馈页（Chrome/Edge/Firefox 等），避免卡死 30 分钟
+/// 3) 支持 CancellationToken（用户随时可跳过等待，绝不强杀卸载进程）
+/// 4) 遇到 ERROR_ELEVATION_REQUIRED (740) 时自动回退到 UAC 提权执行
 /// </summary>
 public static class JobProcessRunner
 {
     private const uint CREATE_SUSPENDED = 0x00000004;
-    private const uint INFINITE = 0xFFFFFFFF;
     private const uint WAIT_OBJECT_0 = 0x00000000;
     private const uint WAIT_TIMEOUT = 0x00000102;
     private const int ERROR_ELEVATION_REQUIRED = 740;
     private const int JobObjectBasicAccountingInformation = 1;
+    private const int JobObjectBasicProcessIdList = 3;
+
+    private static readonly HashSet<string> IgnoredTrailingProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome", "msedge", "firefox", "zen", "brave", "opera", "vivaldi", "iexplore",
+        "explorer", "werfault", "conhost", "runtimebroker", "backgroundtaskhost"
+    };
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct STARTUPINFO
@@ -74,6 +82,11 @@ public static class JobProcessRunner
         IntPtr hJob, int infoClass, out JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info,
         int infoLength, out int returnLength);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool QueryInformationJobObject(
+        IntPtr hJob, int infoClass, IntPtr lpJobObjectInformation,
+        int infoLength, out int returnLength);
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateProcessW(
         string? lpApplicationName,
@@ -99,9 +112,55 @@ public static class JobProcessRunner
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr hObject);
 
-    public sealed record RunResult(bool Launched, bool Completed, bool TimedOut, int ExitCode, int LastWin32Error);
+    public sealed record RunResult(bool Launched, bool Completed, bool TimedOut, int ExitCode, int LastWin32Error, bool Cancelled = false);
 
-    public static RunResult RunAndWaitTree(string exe, string arguments, TimeSpan timeout, bool allowElevation = true)
+    private static bool HasNonBrowserActiveJobProcess(IntPtr hJob)
+    {
+        const int maxPids = 64;
+        var bufSize = 8 + maxPids * IntPtr.Size;
+        var buf = Marshal.AllocHGlobal(bufSize);
+        try
+        {
+            if (!QueryInformationJobObject(hJob, JobObjectBasicProcessIdList, buf, bufSize, out _))
+            {
+                // 回退至基本计数
+                return QueryInformationJobObject(hJob, JobObjectBasicAccountingInformation,
+                    out var acct, Marshal.SizeOf<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(), out _) && acct.ActiveProcesses > 0;
+            }
+
+            var count = Marshal.ReadInt32(buf, 4);
+            if (count <= 0) return false;
+
+            var pidOffset = 8;
+            for (var i = 0; i < Math.Min(count, maxPids); i++)
+            {
+                var pid = (int)Marshal.ReadIntPtr(buf, pidOffset + i * IntPtr.Size).ToInt64();
+                try
+                {
+                    using var p = Process.GetProcessById(pid);
+                    if (p.HasExited) continue;
+                    if (!IgnoredTrailingProcesses.Contains(p.ProcessName))
+                        return true;
+                }
+                catch
+                {
+                    // 进程已退出或不可查询
+                }
+            }
+            return false;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buf);
+        }
+    }
+
+    public static RunResult RunAndWaitTree(
+        string exe,
+        string arguments,
+        TimeSpan timeout,
+        bool allowElevation = true,
+        CancellationToken cancellationToken = default)
     {
         var exeExp = Environment.ExpandEnvironmentVariables(exe.Trim()).Trim('"');
         if (string.IsNullOrWhiteSpace(exeExp))
@@ -115,7 +174,6 @@ public static class JobProcessRunner
         if (string.IsNullOrWhiteSpace(workDir) || !Directory.Exists(workDir))
             workDir = null;
 
-        var timeoutMs = timeout.TotalMilliseconds >= int.MaxValue ? INFINITE : (uint)Math.Max(1000, timeout.TotalMilliseconds);
         var deadline = DateTime.UtcNow + timeout;
 
         var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>() };
@@ -130,19 +188,30 @@ public static class JobProcessRunner
                     var attached = hJob != IntPtr.Zero && AssignProcessToJobObject(hJob, pi.hProcess);
                     ResumeThread(pi.hThread);
 
-                    var rc = WaitForSingleObject(pi.hProcess, timeoutMs);
+                    uint rc = WAIT_TIMEOUT;
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                            return new RunResult(true, false, false, -1, 0, Cancelled: true);
+
+                        rc = WaitForSingleObject(pi.hProcess, 150);
+                        if (rc != WAIT_TIMEOUT)
+                            break;
+                    }
+
                     if (rc == WAIT_OBJECT_0)
                     {
                         GetExitCodeProcess(pi.hProcess, out var code);
                         if (attached)
                         {
+                            // 仅等待真正的卸载子进程（如 NSIS Au_.exe / Inno _isetup），忽略浏览器卸载问卷页
                             while (DateTime.UtcNow < deadline)
                             {
-                                if (!QueryInformationJobObject(hJob, JobObjectBasicAccountingInformation,
-                                    out var acct, Marshal.SizeOf<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(), out _) ||
-                                    acct.ActiveProcesses == 0)
+                                if (cancellationToken.IsCancellationRequested)
+                                    return new RunResult(true, true, false, unchecked((int)code), 0, Cancelled: true);
+                                if (!HasNonBrowserActiveJobProcess(hJob))
                                     break;
-                                Thread.Sleep(50);
+                                Thread.Sleep(80);
                             }
                         }
                         return new RunResult(true, true, false, unchecked((int)code), 0);
@@ -176,13 +245,18 @@ public static class JobProcessRunner
                     if (proc == null)
                         return new RunResult(false, false, false, -1, err);
 
-                    var exited = proc.WaitForExit((int)Math.Min(int.MaxValue, timeout.TotalMilliseconds));
-                    if (!exited)
-                        return new RunResult(true, false, true, -1, 0);
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                            return new RunResult(true, false, false, -1, 0, Cancelled: true);
+                        if (proc.WaitForExit(150))
+                        {
+                            Thread.Sleep(350);
+                            return new RunResult(true, true, false, proc.ExitCode, 0);
+                        }
+                    }
 
-                    // 提权进程无法挂入非提权 Job，短暂留 350ms 给 NSIS/Inno 子进程收尾
-                    Thread.Sleep(350);
-                    return new RunResult(true, true, false, proc.ExitCode, 0);
+                    return new RunResult(true, false, true, -1, 0);
                 }
                 catch (Win32Exception wex)
                 {

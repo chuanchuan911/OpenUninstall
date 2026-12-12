@@ -142,6 +142,8 @@ class NativeBridge {
   uninstallBatch = (appIds: string[], silent: boolean, autoScanJunk: boolean) =>
     this.call<UninstallBatchResult>("apps.uninstallBatch", { appIds, silent, autoScanJunk });
 
+  cancelUninstall = () => this.call("apps.cancelUninstall");
+
   scanJunkByApps = (appIds: string[]) => this.call<JunkItem[]>("junk.scanByApps", { appIds });
 
   scanJunkByName = (name: string, publisher = "", installLocation = "") =>

@@ -340,13 +340,13 @@ export default function App() {
       {uninstallModal && (
         <UninstallModal
           apps={uninstallModal.apps}
-          initialSilent={uninstallModal.silent && settings.defaultSilent}
+          initialSilent={uninstallModal.silent}
           defaultAutoScanJunk={settings.autoScanJunk}
           liveProgress={progress}
           onClose={() => setUninstallModal(null)}
           onCompleted={() => {
             setSelectedIds(new Set());
-            fetchApps(true);
+            fetchApps(false);
             fetchRecovery();
           }}
           onToast={showToast}

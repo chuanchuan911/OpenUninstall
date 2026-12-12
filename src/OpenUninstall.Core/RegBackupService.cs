@@ -91,8 +91,13 @@ public static class RegBackupService
         return k != null;
     }
 
-    public static bool DeleteKeyTree(string fullKey)
+    public static bool DeleteKeyTree(string fullKey, bool allowReal = true)
     {
+        // 纵深防御：即使直接调用底层删除接口，也必须通过 SafetyGate 永久红线校验
+        var verdict = SafetyGate.CheckRegistryKey(fullKey, allowReal);
+        if (!verdict.Allowed)
+            return false;
+
         if (!TrySplitRoot(fullKey, out var hive, out var subPath))
             return false;
         try
@@ -137,10 +142,10 @@ public static class RegBackupService
                 snap.MultiStringValue = val as string[] ?? Array.Empty<string>();
                 break;
             case RegistryValueKind.DWord:
-                snap.NumericValue = unchecked((uint)Convert.ToInt32(val));
+                snap.NumericValue = val is int i32 ? unchecked((uint)i32) : Convert.ToUInt32(val);
                 break;
             case RegistryValueKind.QWord:
-                snap.NumericValue = unchecked((ulong)Convert.ToInt64(val));
+                snap.NumericValue = val is long i64 ? unchecked((ulong)i64) : Convert.ToUInt64(val);
                 break;
             case RegistryValueKind.Binary:
             case RegistryValueKind.None:
@@ -283,6 +288,12 @@ public static class RegBackupService
         foreach (var kSnap in doc.Keys)
         {
             var fullPath = doc.RootKey + kSnap.RelativePath;
+            var subVerdict = SafetyGate.CheckRegistryKey(fullPath, allowReal);
+            if (!subVerdict.Allowed)
+            {
+                failed++;
+                continue;
+            }
             try
             {
                 using var reg = CreateKey(fullPath);
