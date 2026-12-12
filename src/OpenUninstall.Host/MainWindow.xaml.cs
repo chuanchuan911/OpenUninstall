@@ -95,7 +95,9 @@ public partial class MainWindow : Window
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
-        ApplyNativeFrame(isDark: !_initialTheme.Equals("light", StringComparison.OrdinalIgnoreCase));
+        var isLight = _initialTheme.Equals("paper", StringComparison.OrdinalIgnoreCase) ||
+                      _initialTheme.Equals("light", StringComparison.OrdinalIgnoreCase);
+        ApplyNativeFrame(isDark: !isLight);
     }
 
     private void ApplyNativeFrame(bool isDark, string? bgHex = null)
@@ -109,7 +111,7 @@ public partial class MainWindow : Window
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
         }
 
-        var hex = bgHex ?? (isDark ? "#0F1115" : "#F6F7F9");
+        var hex = bgHex ?? (isDark ? "#0A0A0B" : "#FAF9F7");
         try
         {
             var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);

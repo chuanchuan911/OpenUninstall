@@ -4,28 +4,25 @@ interface AppIconProps {
   src: string;
   name: string;
   size?: number;
+  elevated?: boolean;
 }
 
-const PALETTE = [
-  "#2563EB",
-  "#0D9488",
-  "#D97706",
-  "#DC2626",
-  "#0284C7",
-  "#059669",
+const MUTED_MONOS = [
+  "#3F3F46",
+  "#334155",
   "#475569",
-  "#4F46E5",
+  "#374151",
+  "#44403C",
+  "#27272A",
 ];
 
-function pickColor(name: string): string {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash * 31 + name.charCodeAt(i)) | 0;
-  }
-  return PALETTE[Math.abs(hash) % PALETTE.length];
+function pickTone(name: string): string {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
+  return MUTED_MONOS[Math.abs(h) % MUTED_MONOS.length];
 }
 
-export function AppIcon({ src, name, size = 32 }: AppIconProps) {
+export function AppIcon({ src, name, size = 34, elevated = false }: AppIconProps) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -36,12 +33,14 @@ export function AppIcon({ src, name, size = 32 }: AppIconProps) {
     const ch = (name.trim()[0] || "?").toUpperCase();
     return (
       <div
-        className="shrink-0 rounded-lg flex items-center justify-center font-semibold text-white shadow-xs"
+        className="shrink-0 flex items-center justify-center font-semibold text-white/90"
         style={{
           width: size,
           height: size,
-          backgroundColor: pickColor(name),
-          fontSize: Math.round(size * 0.44),
+          borderRadius: Math.round(size * 0.24),
+          backgroundColor: pickTone(name),
+          fontSize: Math.round(size * 0.42),
+          boxShadow: elevated ? "var(--shadow-icon)" : undefined,
         }}
       >
         {ch}
@@ -51,23 +50,29 @@ export function AppIcon({ src, name, size = 32 }: AppIconProps) {
 
   return (
     <div
-      className="shrink-0 rounded-lg flex items-center justify-center overflow-hidden"
+      className="shrink-0 flex items-center justify-center"
       style={{
         width: size,
         height: size,
-        backgroundColor: "color-mix(in srgb, var(--bg-elevated) 70%, transparent)",
+        borderRadius: elevated ? Math.round(size * 0.24) : Math.round(size * 0.2),
+        backgroundColor: elevated ? "var(--bg-control)" : "transparent",
+        border: elevated ? "1px solid var(--hairline)" : undefined,
+        boxShadow: elevated ? "var(--shadow-icon)" : undefined,
       }}
     >
       <img
         src={src}
         alt=""
-        width={size - 4}
-        height={size - 4}
+        width={elevated ? size - 14 : size - 2}
+        height={elevated ? size - 14 : size - 2}
         loading="lazy"
         decoding="async"
         onError={() => setFailed(true)}
         className="object-contain"
-        style={{ width: size - 4, height: size - 4 }}
+        style={{
+          width: elevated ? size - 14 : size - 2,
+          height: elevated ? size - 14 : size - 2,
+        }}
       />
     </div>
   );

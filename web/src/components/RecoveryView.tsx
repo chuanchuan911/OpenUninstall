@@ -57,116 +57,132 @@ export function RecoveryView({
   const regCount = items.filter((i) => i.kind !== "batch").length;
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-      {/* Header */}
-      <div
-        className="px-5 pt-4 pb-4 border-b flex items-center justify-between gap-3 shrink-0"
-        style={{
-          backgroundColor: "var(--bg-canvas)",
-          borderColor: "var(--border-subtle)",
-        }}
-      >
-        <div>
-          <h1 className="text-[17px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
-            恢复与回滚中心
-          </h1>
-          <p className="text-[12px] mt-0.5" style={{ color: "var(--text-muted)" }}>
-            每次清理生成的批次回收站（manifest.json）与卸载前注册表全类型快照均集中于此，支持先预演校验再一键还原
-          </p>
-        </div>
+    <div
+      className="flex-1 overflow-y-auto h-full"
+      style={{ backgroundColor: "var(--bg-base)" }}
+    >
+      <div className="max-w-[920px] mx-auto px-8 py-8 space-y-7">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1
+              className="text-[22px] font-semibold tracking-[-0.02em]"
+              style={{ color: "var(--ink-primary)" }}
+            >
+              恢复与回滚中心
+            </h1>
+            <p className="text-[12.5px] mt-1" style={{ color: "var(--ink-muted)" }}>
+              每次卸载前生成的注册表无损快照与残留批次回收站清单（manifest.json）均在此统一管理
+            </p>
+          </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {status?.trashDir && (
+          <div className="flex items-center gap-2 shrink-0">
+            {status?.trashDir && (
+              <button
+                type="button"
+                onClick={() => bridge.openFolder(status.trashDir)}
+                className="h-8.5 px-3 rounded-xl border text-[12px] flex items-center gap-1.5 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-control)",
+                  borderColor: "var(--hairline)",
+                  color: "var(--ink-secondary)",
+                }}
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>回收站目录</span>
+              </button>
+            )}
+            {status?.backupDir && (
+              <button
+                type="button"
+                onClick={() => bridge.openFolder(status.backupDir)}
+                className="h-8.5 px-3 rounded-xl border text-[12px] flex items-center gap-1.5 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-control)",
+                  borderColor: "var(--hairline)",
+                  color: "var(--ink-secondary)",
+                }}
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>备份目录</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => bridge.openFolder(status.trashDir)}
-              className="h-8 px-3 rounded-lg border text-[12px] flex items-center gap-1.5 cursor-pointer"
+              onClick={onRefresh}
+              disabled={loading}
+              className="w-8.5 h-8.5 rounded-xl border flex items-center justify-center cursor-pointer"
               style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-main)",
-                color: "var(--text-secondary)",
+                backgroundColor: "var(--bg-control)",
+                borderColor: "var(--hairline)",
+                color: "var(--ink-secondary)",
               }}
+              title="刷新列表"
             >
-              <FolderOpen className="w-3.5 h-3.5" />
-              <span>打开回收站</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
             </button>
-          )}
-          {status?.backupDir && (
-            <button
-              type="button"
-              onClick={() => bridge.openFolder(status.backupDir)}
-              className="h-8 px-3 rounded-lg border text-[12px] flex items-center gap-1.5 cursor-pointer"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-main)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <FolderOpen className="w-3.5 h-3.5" />
-              <span>打开备份目录</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={loading}
-            className="h-8 px-3 rounded-lg border text-[12px] font-medium flex items-center gap-1.5 cursor-pointer"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-main)",
-              color: "var(--text-primary)",
-            }}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            <span>刷新</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-4">
-        {/* Stats Row */}
-        <div className="grid grid-cols-3 gap-3">
-          <StatCard label="可恢复记录总数" value={String(items.length)} />
-          <StatCard label="清理批次清单 (manifest.json)" value={String(batchCount)} accent />
-          <StatCard label="注册表无损快照 (.regbak.json)" value={String(regCount)} />
+          </div>
         </div>
 
-        {/* Last Dry-Run / Restore Feedback */}
+        {/* Hairline Metric Strip */}
+        <div
+          className="grid grid-cols-3 py-4 border-y"
+          style={{ borderColor: "var(--hairline)" }}
+        >
+          <div className="pr-4">
+            <div className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
+              可恢复总记录
+            </div>
+            <div className="text-[24px] font-semibold tabular-nums mt-0.5" style={{ color: "var(--ink-primary)" }}>
+              {items.length}
+            </div>
+          </div>
+          <div className="px-6 border-l" style={{ borderColor: "var(--hairline)" }}>
+            <div className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
+              清理批次清单
+            </div>
+            <div className="text-[24px] font-semibold tabular-nums mt-0.5" style={{ color: "var(--ink-primary)" }}>
+              {batchCount}
+            </div>
+          </div>
+          <div className="pl-6 border-l" style={{ borderColor: "var(--hairline)" }}>
+            <div className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
+              注册表无损快照
+            </div>
+            <div className="text-[24px] font-semibold tabular-nums mt-0.5" style={{ color: "var(--ink-primary)" }}>
+              {regCount}
+            </div>
+          </div>
+        </div>
+
+        {/* Dry-Run / Restore Feedback */}
         {lastResult && (
           <div
             className="rounded-xl border p-4 space-y-2"
             style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: lastResult.res.ok ? "var(--accent-border)" : "var(--danger)",
+              backgroundColor: "var(--bg-stage)",
+              borderColor: lastResult.res.ok ? "var(--hairline-strong)" : "var(--danger)",
             }}
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 {lastResult.res.ok ? (
-                  <CheckCircle2 className="w-4.5 h-4.5" style={{ color: "var(--success)" }} />
+                  <CheckCircle2 className="w-4 h-4" style={{ color: "var(--success)" }} />
                 ) : (
-                  <XCircle className="w-4.5 h-4.5" style={{ color: "var(--danger)" }} />
+                  <XCircle className="w-4 h-4" style={{ color: "var(--danger)" }} />
                 )}
-                <span className="font-semibold text-[13px]" style={{ color: "var(--text-primary)" }}>
-                  {lastResult.res.dryRun ? "预演校验结果" : "还原执行结果"} · {lastResult.item.targetName}
+                <span className="font-medium text-[13px]" style={{ color: "var(--ink-primary)" }}>
+                  {lastResult.res.dryRun ? "预演校验" : "还原完成"} · {lastResult.item.targetName}
                 </span>
               </div>
-              <span className="text-[12px]" style={{ color: "var(--text-secondary)" }}>
+              <span className="text-[12px]" style={{ color: "var(--ink-secondary)" }}>
                 {lastResult.res.summary}
               </span>
             </div>
             {lastResult.res.details.length > 0 && (
-              <div
-                className="rounded-lg border p-2.5 max-h-36 overflow-y-auto mono text-[11px] space-y-1"
-                style={{
-                  backgroundColor: "var(--bg-input)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {lastResult.res.details.map((line, i) => (
-                  <div key={i} className="break-all">
+              <div className="mono text-[11px] space-y-0.5 max-h-32 overflow-y-auto pt-1" style={{ color: "var(--ink-muted)" }}>
+                {lastResult.res.details.map((line, idx) => (
+                  <div key={idx} className="break-all">
                     {line}
                   </div>
                 ))}
@@ -175,25 +191,19 @@ export function RecoveryView({
           </div>
         )}
 
-        {/* List */}
+        {/* Timeline List */}
         {items.length === 0 ? (
-          <div
-            className="rounded-2xl border py-16 flex flex-col items-center justify-center gap-2.5 text-center"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <History className="w-9 h-9" style={{ color: "var(--text-muted)" }} />
-            <div className="text-[14px] font-medium" style={{ color: "var(--text-primary)" }}>
-              暂无历史清理批次或注册表快照
+          <div className="py-20 flex flex-col items-center justify-center text-center gap-2">
+            <History className="w-7 h-7 opacity-30 mb-1" style={{ color: "var(--ink-muted)" }} />
+            <div className="text-[14px] font-medium" style={{ color: "var(--ink-secondary)" }}>
+              暂无历史备份或清理批次
             </div>
-            <div className="text-[12px] max-w-md" style={{ color: "var(--text-muted)" }}>
-              当您执行程序卸载或安全残留清理时，所有备份快照和批次回收站清单将自动记录在这里。
+            <div className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
+              执行卸载或清理残留后，系统会自动在此留下完整的可回滚记录
             </div>
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <div className="divide-y" style={{ borderColor: "var(--hairline)" }}>
             {items.map((item) => {
               const isBatch = item.kind === "batch";
               const dryBusy = busyId === item.id + ":dry";
@@ -201,45 +211,33 @@ export function RecoveryView({
               return (
                 <div
                   key={item.id}
-                  className="rounded-xl border p-4 flex items-center justify-between gap-4"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
+                  className="py-4 flex items-center justify-between gap-4"
+                  style={{ borderColor: "var(--hairline)" }}
                 >
-                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
                     <div
                       className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
                       style={{
-                        backgroundColor: isBatch ? "var(--accent-soft)" : "var(--warning-soft)",
-                        color: isBatch ? "var(--accent)" : "var(--warning)",
+                        backgroundColor: "var(--bg-control)",
+                        color: "var(--ink-secondary)",
                       }}
                     >
-                      {isBatch ? <ArchiveRestore className="w-4.5 h-4.5" /> : <Database className="w-4.5 h-4.5" />}
+                      {isBatch ? <ArchiveRestore className="w-4 h-4" /> : <Database className="w-4 h-4" />}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold text-[13.5px] truncate" style={{ color: "var(--text-primary)" }}>
+                      <div className="flex items-baseline gap-2.5 flex-wrap">
+                        <span className="font-medium text-[14px]" style={{ color: "var(--ink-primary)" }}>
                           {item.targetName}
                         </span>
-                        <span
-                          className="text-[11px] px-2 py-0.5 rounded-md font-medium"
-                          style={{
-                            backgroundColor: isBatch ? "var(--accent-soft)" : "var(--warning-soft)",
-                            color: isBatch ? "var(--accent)" : "var(--warning)",
-                          }}
-                        >
-                          {item.kindLabel}
-                        </span>
-                        <span className="text-[11.5px] tabular-nums" style={{ color: "var(--text-muted)" }}>
-                          {item.created}
+                        <span className="text-[11.5px]" style={{ color: "var(--ink-muted)" }}>
+                          {item.kindLabel} · {item.created}
                         </span>
                       </div>
-                      <div className="text-[12px] mt-1" style={{ color: "var(--text-secondary)" }}>
+                      <div className="text-[12px] mt-0.5" style={{ color: "var(--ink-secondary)" }}>
                         {item.summary}
-                        {item.sizeKb > 0 ? ` · 体积 ${formatSizeKb(item.sizeKb)}` : ""}
+                        {item.sizeKb > 0 ? ` · ${formatSizeKb(item.sizeKb)}` : ""}
                       </div>
-                      <div className="text-[11px] mono truncate mt-1" style={{ color: "var(--text-muted)" }}>
+                      <div className="text-[11px] mono truncate mt-1" style={{ color: "var(--ink-muted)" }}>
                         {item.filePath}
                       </div>
                     </div>
@@ -250,21 +248,21 @@ export function RecoveryView({
                       type="button"
                       disabled={busyId !== null}
                       onClick={() => runRestore(item, false)}
-                      className="h-8.5 px-3 rounded-xl border text-[12px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="h-8.5 px-3 rounded-xl border text-[12px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
                       style={{
-                        backgroundColor: "var(--bg-elevated)",
-                        borderColor: "var(--border-main)",
-                        color: "var(--text-primary)",
+                        backgroundColor: "var(--bg-control)",
+                        borderColor: "var(--hairline)",
+                        color: "var(--ink-primary)",
                       }}
                     >
                       {dryBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
-                      <span>预演校验</span>
+                      <span>预演</span>
                     </button>
                     <button
                       type="button"
                       disabled={busyId !== null}
                       onClick={() => runRestore(item, true)}
-                      className="h-8.5 px-3.5 rounded-xl text-[12px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="h-8.5 px-3.5 rounded-xl text-[12px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
                       style={{
                         backgroundColor: "var(--accent)",
                         color: "var(--accent-fg)",
@@ -275,7 +273,7 @@ export function RecoveryView({
                       ) : (
                         <RotateCcw className="w-3.5 h-3.5" />
                       )}
-                      <span>一键还原</span>
+                      <span>还原</span>
                     </button>
                   </div>
                 </div>
@@ -283,28 +281,6 @@ export function RecoveryView({
             })}
           </div>
         )}
-      </div>
-    </div>
-  );
-}
-
-function StatCard({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
-  return (
-    <div
-      className="rounded-xl border p-3.5"
-      style={{
-        backgroundColor: "var(--bg-surface)",
-        borderColor: "var(--border-subtle)",
-      }}
-    >
-      <div className="text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-        {label}
-      </div>
-      <div
-        className="text-[22px] font-semibold tabular-nums mt-1"
-        style={{ color: accent ? "var(--accent)" : "var(--text-primary)" }}
-      >
-        {value}
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-export type ThemeId = "slate" | "emerald" | "mono" | "light";
+export type ThemeId = "obsidian" | "paper" | "nordic" | "forest";
 export type ViewId = "apps" | "junk" | "recovery" | "settings";
 
 export interface AppItem {
@@ -8,10 +8,10 @@ export interface AppItem {
   version: string;
   installDate: string;
   sizeKb: number;
-  source: string; // Win32 / Store / Steam / Scoop / Chocolatey / Oculus / Orphan
+  source: string;
   uninstallerKind: string;
   architecture: string;
-  scope: string; // machine / user
+  scope: string;
   installLocation: string;
   registryPath: string;
   uninstallString: string;
@@ -31,7 +31,7 @@ export interface JunkItem {
   id: string;
   appId: string;
   appName: string;
-  kind: string; // dir / file / regKey / regValue / startup / process
+  kind: string;
   kindLabel: string;
   path: string;
   valueName: string;
@@ -96,7 +96,7 @@ export interface RestoreResult {
 }
 
 export interface ProgressEvent {
-  channel: string; // scanApps / uninstall / scanJunk / cleanJunk
+  channel: string;
   stage: string;
   message: string;
   current: number;

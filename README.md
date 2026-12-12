@@ -16,11 +16,11 @@
   3. **卸载前全类型无损注册表快照（`.regbak.json`）**：完整保留 `REG_SZ` / `REG_EXPAND_SZ` / `REG_MULTI_SZ` / 无符号 `REG_DWORD` / `REG_QWORD` / `REG_BINARY`。
   4. **独立批次回收站与一键回滚（`manifest.json`）**：所有残留清理均移入带清单的独立批次目录，在「恢复中心」支持先预演校验（Dry-Run）再一键完整还原。
 - **现代多主题桌面壳（C# .NET 8 WPF + WebView2 + React 19 + Tailwind CSS）**：
-  - 内置 **4 套无紫高质感专业配色**，支持标题栏与设置页即时切换并同步 Windows 11 原生 DWM 深浅标题栏边框：
-    - **曜石蓝** (`Fluent Slate`)
-    - **翡翠净域** (`Emerald Clean`)
-    - **极简暗墨** (`Monochrome Studio`)
-    - **瓷白清透** (`Ceramic Light`)
+  - 内置 **4 套极简克制专业配色**，顶部胶囊分段导航 + 宽阔双栏主从工作台（多选自动切换为批量卸载舞台），支持即时切换并同步 Windows 11 原生 DWM 深浅标题栏边框：
+    - **墨玉黑曜** (`Obsidian`)
+    - **素纸暖白** (`Paper`)
+    - **北欧雾蓝** (`Nordic`)
+    - **松烟黛绿** (`Forest`)
   - 虚拟滚动 60fps 列表、按需 48×48 原生高清图标流式缓存、右侧程序检查器（按需提取 Authenticode 数字签名、一键定位目录、一键复制注册表路径与静默卸载命令）。
 
 ---

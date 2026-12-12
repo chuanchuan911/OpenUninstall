@@ -7,8 +7,11 @@ const SIGN_THUMBPRINT = process.env.OU_SIGN_THUMBPRINT || "194D1DBBFF51C6C233EF7
 
 function run(cmd, args, cwd = ROOT) {
   console.log(`\n> ${cmd} ${args.join(" ")}`);
-  const exe = process.platform === "win32" && cmd === "pnpm" ? "pnpm.cmd" : cmd;
-  execFileSync(exe, args, { cwd, stdio: "inherit" });
+  if (process.platform === "win32" && cmd === "pnpm") {
+    execFileSync("cmd.exe", ["/d", "/s", "/c", "pnpm", ...args], { cwd, stdio: "inherit" });
+  } else {
+    execFileSync(cmd, args, { cwd, stdio: "inherit" });
+  }
 }
 
 function findSignTool() {

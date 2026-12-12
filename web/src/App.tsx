@@ -6,25 +6,23 @@ import type {
   ProgressEvent,
   RecoveryItem,
   SystemStatus,
-  ThemeId,
   ViewId,
 } from "./types";
-import { getThemeMeta, THEMES } from "./lib/themes";
+import { getThemeMeta, normalizeThemeId } from "./lib/themes";
 import { bridge } from "./lib/bridge";
-import { TitleBar } from "./components/TitleBar";
-import { Sidebar } from "./components/Sidebar";
+import { TopBar } from "./components/TopBar";
 import { AppsView } from "./components/AppsView";
-import { InspectorDrawer } from "./components/InspectorDrawer";
+import { DetailStage } from "./components/DetailStage";
 import { JunkView } from "./components/JunkView";
 import { RecoveryView } from "./components/RecoveryView";
 import { SettingsView } from "./components/SettingsView";
 import { UninstallModal } from "./components/UninstallModal";
 
-const SETTINGS_KEY = "openuninstall.v2.settings";
+const SETTINGS_KEY = "openuninstall.v2.settings.v2";
 
 function loadInitialSettings(): AppSettings {
   const params = new URLSearchParams(window.location.search);
-  const urlTheme = params.get("theme") as ThemeId | null;
+  const urlTheme = normalizeThemeId(params.get("theme"));
   let stored: Partial<AppSettings> = {};
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -32,11 +30,10 @@ function loadInitialSettings(): AppSettings {
   } catch {
     // ignore
   }
-  const validTheme = (t: string | null | undefined): t is ThemeId =>
-    Boolean(t && THEMES.some((item) => item.id === t));
+  const storedTheme = normalizeThemeId(stored.theme);
 
   return {
-    theme: validTheme(urlTheme) ? urlTheme : validTheme(stored.theme) ? stored.theme : "slate",
+    theme: urlTheme ?? storedTheme ?? "obsidian",
     defaultSilent: stored.defaultSilent ?? true,
     autoScanJunk: stored.autoScanJunk ?? true,
     includeSystem: stored.includeSystem ?? false,
@@ -62,7 +59,7 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const lastClickedIdRef = useRef<string | null>(null);
-  const initialSelectAppliedRef = useRef(false);
+  const initialFocusAppliedRef = useRef(false);
 
   const [junkItems, setJunkItems] = useState<JunkItem[]>([]);
   const [scanningJunk, setScanningJunk] = useState(false);
@@ -76,17 +73,15 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-  }, []);
+  const showToast = useCallback((msg: string) => setToast(msg), []);
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3200);
+    const t = setTimeout(() => setToast(null), 2800);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Apply theme to document & sync native Windows 11 DWM frame
+  // Apply theme & sync Win11 DWM frame
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", settings.theme);
     const meta = getThemeMeta(settings.theme);
@@ -98,16 +93,17 @@ export default function App() {
     }
   }, [settings]);
 
-  // Global keyboard shortcut Ctrl+F
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setActiveView("apps");
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
-      } else if (e.key === "Escape") {
-        if (uninstallModal) return;
+        setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 0);
+      } else if (e.key === "Escape" && !uninstallModal) {
         if (query) setQuery("");
       }
     };
@@ -115,7 +111,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [query, uninstallModal]);
 
-  // Native event subscriptions
   useEffect(() => {
     const offProgress = bridge.onProgress((ev) => setProgress(ev));
     const offWin = bridge.onWindowState((st) => setMaximized(Boolean(st.maximized)));
@@ -130,22 +125,23 @@ export default function App() {
       setLoadingApps(true);
       try {
         const list = await bridge.listApps({ forceRefresh, includeSystem, scanDrives });
-        setApps(list ?? []);
-        // Support optional QA query param ?select=2 to inspect focused drawer + batch dock
-        if (!initialSelectAppliedRef.current && list && list.length > 0) {
-          initialSelectAppliedRef.current = true;
+        const safeList = list ?? [];
+        setApps(safeList);
+        if (!initialFocusAppliedRef.current && safeList.length > 0) {
+          initialFocusAppliedRef.current = true;
+          const sorted = [...safeList].sort((a, b) => b.sizeKb - a.sizeKb);
+          // Always auto-focus the largest app on launch so the right Detail Stage is rich & immediate
+          setFocusedId(sorted[0].id);
           const selectParam = new URLSearchParams(window.location.search).get("select");
           if (selectParam) {
-            const sorted = [...list].sort((a, b) => b.sizeKb - a.sizeKb);
             const n = Math.min(sorted.length, Math.max(1, parseInt(selectParam, 10) || 1));
-            setFocusedId(sorted[0].id);
-            if (n > 1) {
+            if (n >= 2) {
               setSelectedIds(new Set(sorted.slice(0, n).map((x) => x.id)));
             }
           }
         }
       } catch (err) {
-        showToast("加载已安装程序失败：" + (err instanceof Error ? err.message : String(err)));
+        showToast("加载应用列表失败：" + (err instanceof Error ? err.message : String(err)));
       } finally {
         setLoadingApps(false);
       }
@@ -165,7 +161,6 @@ export default function App() {
     }
   }, []);
 
-  // Initial load
   useEffect(() => {
     bridge.getSystemStatus().then(setStatus).catch(() => {});
     fetchApps(false, settings.includeSystem, settings.scanDrives);
@@ -208,7 +203,7 @@ export default function App() {
     setScanningJunk(true);
     setJunkItems([]);
     setJunkTargetLabel(
-      targetApps.length === 1 ? targetApps[0].name : `${targetApps[0].name} 等 ${targetApps.length} 个程序`
+      targetApps.length === 1 ? targetApps[0].name : `${targetApps[0].name} 等 ${targetApps.length} 个应用`
     );
     try {
       const found = await bridge.scanJunkByApps(targetApps.map((a) => a.id));
@@ -234,132 +229,114 @@ export default function App() {
     }
   };
 
-  const totalSizeKb = useMemo(
-    () => apps.reduce((acc, a) => acc + Math.max(0, a.sizeKb), 0),
-    [apps]
-  );
-
-  const matchCount = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return apps.length;
-    return apps.filter(
-      (a) =>
-        a.name.toLowerCase().includes(q) ||
-        a.publisher.toLowerCase().includes(q) ||
-        a.installLocation.toLowerCase().includes(q)
-    ).length;
-  }, [apps, query]);
-
   const focusedApp = useMemo(
     () => apps.find((a) => a.id === focusedId) ?? null,
     [apps, focusedId]
   );
 
+  const selectedApps = useMemo(
+    () => apps.filter((a) => selectedIds.has(a.id)),
+    [apps, selectedIds]
+  );
+
   return (
     <div
       className="h-screen w-screen flex flex-col overflow-hidden"
-      style={{ backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)" }}
+      style={{ backgroundColor: "var(--bg-base)", color: "var(--ink-primary)" }}
     >
-      <TitleBar
-        query={query}
-        onQueryChange={(val) => {
-          setQuery(val);
-          if (val && activeView !== "apps") setActiveView("apps");
+      <TopBar
+        activeView={activeView}
+        onSelectView={(v) => {
+          setActiveView(v);
+          if (v === "recovery") fetchRecovery();
         }}
-        matchCount={matchCount}
-        totalCount={apps.length}
+        appCount={apps.length}
+        junkCount={junkItems.length}
+        recoveryCount={recoveryItems.length}
+        loadingApps={loadingApps}
         theme={settings.theme}
         onThemeChange={(t) => updateSettings({ theme: t })}
         status={status}
         maximized={maximized}
-        searchInputRef={searchInputRef}
       />
 
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        <Sidebar
-          activeView={activeView}
-          onSelectView={(v) => {
-            setActiveView(v);
-            if (v === "recovery") fetchRecovery();
-          }}
-          appCount={apps.length}
-          totalSizeKb={totalSizeKb}
-          junkCount={junkItems.length}
-          recoveryCount={recoveryItems.length}
-          loadingApps={loadingApps}
-        />
-
-        <main className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
-          {activeView === "apps" && (
-            <>
-              <AppsView
-                apps={apps}
-                loading={loadingApps}
-                progress={progress?.channel === "scanApps" ? progress : null}
-                query={query}
-                selectedIds={selectedIds}
-                focusedId={focusedId}
-                includeSystem={settings.includeSystem}
-                onToggleIncludeSystem={(v) => updateSettings({ includeSystem: v })}
-                onFocusApp={setFocusedId}
-                onToggleSelect={handleToggleSelect}
-                onSetSelectedIds={setSelectedIds}
-                onRefresh={() => fetchApps(true)}
-                onRequestUninstall={(targetApps, silent) =>
-                  setUninstallModal({ apps: targetApps, silent })
-                }
-                onRequestScanJunk={handleScanJunkByApps}
-              />
-              {focusedApp && (
-                <InspectorDrawer
-                  app={focusedApp}
-                  onClose={() => setFocusedId(null)}
-                  onUninstall={(a, silent) => setUninstallModal({ apps: [a], silent })}
-                  onScanJunk={(a) => handleScanJunkByApps([a])}
-                  onToast={showToast}
-                />
-              )}
-            </>
-          )}
-
-          {activeView === "junk" && (
-            <JunkView
-              items={junkItems}
-              scanning={scanningJunk}
-              progress={progress?.channel === "scanJunk" ? progress : null}
-              targetLabel={junkTargetLabel}
-              onScanByName={handleScanJunkByName}
-              onCleaned={() => fetchRecovery()}
-              onGoToRecovery={() => {
-                fetchRecovery();
-                setActiveView("recovery");
-              }}
+      <main className="flex-1 flex min-h-0 overflow-hidden">
+        {activeView === "apps" && (
+          <>
+            <AppsView
+              apps={apps}
+              loading={loadingApps}
+              progress={progress?.channel === "scanApps" ? progress : null}
+              query={query}
+              onQueryChange={setQuery}
+              searchInputRef={searchInputRef}
+              selectedIds={selectedIds}
+              focusedId={focusedId}
+              includeSystem={settings.includeSystem}
+              onToggleIncludeSystem={(v) => updateSettings({ includeSystem: v })}
+              onFocusApp={setFocusedId}
+              onToggleSelect={handleToggleSelect}
+              onSetSelectedIds={setSelectedIds}
+              onRefresh={() => fetchApps(true)}
+            />
+            <DetailStage
+              focusedApp={focusedApp}
+              selectedApps={selectedApps}
+              defaultSilent={settings.defaultSilent}
+              defaultAutoJunk={settings.autoScanJunk}
+              onRemoveFromSelection={(id) =>
+                setSelectedIds((prev) => {
+                  const next = new Set(prev);
+                  next.delete(id);
+                  return next;
+                })
+              }
+              onClearSelection={() => setSelectedIds(new Set())}
+              onUninstall={(targetApps, silent) =>
+                setUninstallModal({ apps: targetApps, silent })
+              }
+              onScanJunk={handleScanJunkByApps}
               onToast={showToast}
             />
-          )}
+          </>
+        )}
 
-          {activeView === "recovery" && (
-            <RecoveryView
-              items={recoveryItems}
-              loading={loadingRecovery}
-              status={status}
-              onRefresh={fetchRecovery}
-              onToast={showToast}
-            />
-          )}
+        {activeView === "junk" && (
+          <JunkView
+            items={junkItems}
+            scanning={scanningJunk}
+            progress={progress?.channel === "scanJunk" ? progress : null}
+            targetLabel={junkTargetLabel}
+            onScanByName={handleScanJunkByName}
+            onCleaned={() => fetchRecovery()}
+            onGoToRecovery={() => {
+              fetchRecovery();
+              setActiveView("recovery");
+            }}
+            onToast={showToast}
+          />
+        )}
 
-          {activeView === "settings" && (
-            <SettingsView
-              settings={settings}
-              status={status}
-              onUpdateSettings={updateSettings}
-              onSelectTheme={(t) => updateSettings({ theme: t })}
-            />
-          )}
-        </main>
-      </div>
+        {activeView === "recovery" && (
+          <RecoveryView
+            items={recoveryItems}
+            loading={loadingRecovery}
+            status={status}
+            onRefresh={fetchRecovery}
+            onToast={showToast}
+          />
+        )}
 
-      {/* Uninstall & Auto-Junk Modal */}
+        {activeView === "settings" && (
+          <SettingsView
+            settings={settings}
+            status={status}
+            onUpdateSettings={updateSettings}
+            onSelectTheme={(t) => updateSettings({ theme: t })}
+          />
+        )}
+      </main>
+
       {uninstallModal && (
         <UninstallModal
           apps={uninstallModal.apps}
@@ -376,15 +353,13 @@ export default function App() {
         />
       )}
 
-      {/* Subtle Bottom-Right Toast */}
       {toast && (
         <div
-          className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl border text-[12.5px] font-medium animate-modal"
+          className="fixed bottom-5 right-6 z-50 px-4 py-2 rounded-full text-[12.5px] font-medium animate-in"
           style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--accent-border)",
-            color: "var(--text-primary)",
-            boxShadow: "var(--shadow-float)",
+            backgroundColor: "var(--accent)",
+            color: "var(--accent-fg)",
+            boxShadow: "var(--shadow-popover)",
           }}
         >
           {toast}
