@@ -1,0 +1,195 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="slate"] {
+  --bg-canvas: #0e1015;
+  --bg-sidebar: #12151c;
+  --bg-surface: #161b24;
+  --bg-surface-hover: #1d2330;
+  --bg-elevated: #202736;
+  --bg-input: #0c0e13;
+  --border-main: #252d3d;
+  --border-subtle: #1c2230;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-border: rgba(59, 130, 246, 0.35);
+  --danger: #ef4444;
+  --danger-hover: #dc2626;
+  --danger-soft: rgba(239, 68, 68, 0.13);
+  --success: #10b981;
+  --success-soft: rgba(16, 185, 129, 0.14);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --shadow-float: 0 18px 48px rgba(0, 0, 0, 0.52);
+  color-scheme: dark;
+}
+
+[data-theme="emerald"] {
+  --bg-canvas: #0b110f;
+  --bg-sidebar: #0e1613;
+  --bg-surface: #131e1a;
+  --bg-surface-hover: #192823;
+  --bg-elevated: #1c2d27;
+  --bg-input: #080d0b;
+  --border-main: #22362f;
+  --border-subtle: #182722;
+  --text-primary: #ecfdf5;
+  --text-secondary: #9ab0a7;
+  --text-muted: #60786f;
+  --accent: #10b981;
+  --accent-hover: #059669;
+  --accent-fg: #04130d;
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-border: rgba(16, 185, 129, 0.36);
+  --danger: #f43f5e;
+  --danger-hover: #e11d48;
+  --danger-soft: rgba(244, 63, 94, 0.14);
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.14);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --shadow-float: 0 18px 48px rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
+}
+
+[data-theme="mono"] {
+  --bg-canvas: #0a0b0d;
+  --bg-sidebar: #0e0f12;
+  --bg-surface: #14161a;
+  --bg-surface-hover: #1b1e24;
+  --bg-elevated: #20242c;
+  --bg-input: #08090b;
+  --border-main: #272b34;
+  --border-subtle: #1c1f26;
+  --text-primary: #f5f6f8;
+  --text-secondary: #9ca3af;
+  --text-muted: #6b7280;
+  --accent: #e5e7eb;
+  --accent-hover: #ffffff;
+  --accent-fg: #0a0b0d;
+  --accent-soft: rgba(229, 231, 235, 0.12);
+  --accent-border: rgba(229, 231, 235, 0.30);
+  --danger: #ef4444;
+  --danger-hover: #dc2626;
+  --danger-soft: rgba(239, 68, 68, 0.14);
+  --success: #22c55e;
+  --success-soft: rgba(34, 197, 94, 0.14);
+  --warning: #eab308;
+  --warning-soft: rgba(234, 179, 8, 0.14);
+  --shadow-float: 0 18px 48px rgba(0, 0, 0, 0.62);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg-canvas: #f5f6f8;
+  --bg-sidebar: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #f1f4f9;
+  --bg-elevated: #ffffff;
+  --bg-input: #f8fafc;
+  --border-main: #e2e6ee;
+  --border-subtle: #edf0f5;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #94a3b8;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --accent-border: rgba(37, 99, 235, 0.28);
+  --danger: #dc2626;
+  --danger-hover: #b91c1c;
+  --danger-soft: rgba(220, 38, 38, 0.09);
+  --success: #059669;
+  --success-soft: rgba(5, 150, 105, 0.10);
+  --warning: #d97706;
+  --warning-soft: rgba(217, 119, 6, 0.10);
+  --shadow-float: 0 14px 40px rgba(15, 23, 42, 0.13);
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 28%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-muted) 52%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* Subtle glass dock animation */
+@keyframes slideUpDock {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.animate-dock {
+  animation: slideUpDock 180ms cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+
+@keyframes fadeInModal {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-modal {
+  animation: fadeInModal 140ms ease-out forwards;
+}

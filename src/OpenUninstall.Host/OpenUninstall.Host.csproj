@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.18362.0</TargetFramework>
+    <AssemblyName>OpenUninstall</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Platforms>x64;AnyCPU</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OpenUninstall.Core\OpenUninstall.Core.csproj" />
+  </ItemGroup>
+
+  <!-- 自动复制 BCUninstaller 商店/Steam/Oculus 辅助程序到输出目录 -->
+  <Target Name="CopyBcuHelpers" AfterTargets="Build">
+    <ItemGroup>
+      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\StoreAppHelper.*" />
+      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\SteamHelper.*" />
+      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\OculusHelper.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(BcuHelperFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+  <!-- 自动复制构建后的前端静态资源到 wwwroot -->
+  <Target Name="CopyWebAssets" AfterTargets="Build" Condition="Exists('..\..\web\dist\index.html')">
+    <ItemGroup>
+      <WebDistFiles Include="..\..\web\dist\**\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WebDistFiles)" DestinationFiles="@(WebDistFiles->'$(OutDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

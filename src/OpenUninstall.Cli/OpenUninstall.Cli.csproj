@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.18362.0</TargetFramework>
+    <AssemblyName>oucli</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Platforms>x64;AnyCPU</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OpenUninstall.Core\OpenUninstall.Core.csproj" />
+  </ItemGroup>
+
+  <Target Name="CopyBcuHelpersCli" AfterTargets="Build">
+    <ItemGroup>
+      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\StoreAppHelper.*" />
+      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\SteamHelper.*" />
+      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\OculusHelper.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(BcuHelperFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

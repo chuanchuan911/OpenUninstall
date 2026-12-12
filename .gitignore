@@ -1,0 +1,19 @@
+# Build outputs
+**/bin/
+**/obj/
+out/
+dist/
+*.user
+*.suo
+*.vs/
+.vs/
+
+# Frontend
+web/node_modules/
+web/dist/
+
+# Logs & temporary files
+*.log
+*.tmp
+*.tsbuildinfo
+InfoCache.xml

@@ -1,0 +1,37 @@
+OpenUninstall v2
+Copyright (c) 2026 OpenUninstall Contributors
+
+This product includes software derived from Bulk Crap Uninstaller (BCUninstaller) v6.3
+(https://github.com/Klocman/Bulk-Crap-Uninstaller), licensed under the Apache License,
+Version 2.0.
+
+Original Bulk Crap Uninstaller copyright notice:
+  Copyright (c) 2017-2026 Marcin Szeniak (Klocman) and contributors
+  See third_party/bcu/Licence.txt and third_party/bcu/NOTICE for full license & notices.
+
+Summary of modifications made to vendored BCUninstaller sources under third_party/bcu/
+(as required by Apache License 2.0 Section 4(b)):
+  1. source/UninstallTools/UninstallTools.csproj &
+     source/UninstallTools/Factory/InfoAdders/FastSizeGenerator.cs:
+     Removed COMReference dependency on Scripting.FileSystemObject for pure dotnet CLI
+     SDK compilation and replaced unbounded COM directory walk with bounded,
+     reparse-point-safe .NET directory size estimation.
+  2. source/UninstallTools/Factory/InfoAdders/UninstallerTypeAdder.cs:
+     Replaced full-file line-by-line StreamReader scan for NSIS signature with bounded
+     binary buffer scan (first 512 KB + last 64 KB) to eliminate multi-second stalls on
+     100 MB+ executables.
+  3. source/UninstallTools/UninstallToolsGlobalConfig.cs,
+     source/UninstallTools/Factory/ApplicationUninstallerFactory.cs,
+     source/UninstallTools/Factory/FactoryThreadedHelpers.cs,
+     source/UninstallTools/Factory/InfoAdders/MsiInfoAdder.cs,
+     source/UninstallTools/Factory/StoreAppFactory.cs:
+     Added FastStartupMode option (default false) to parallelize independent factories,
+     defer eager MSI component lookup and GDI icon decoding during initial listing, and
+     allow configuring a writable AppInfoCachePath.
+  4. source/KlocTools/Forms/Tools/PremadeDialogs.cs &
+     source/UninstallTools/Factory/FactoryTools.cs:
+     Added SuppressDialogs option for headless/WebView hosts and guarded helper process
+     invocation against Win32Exception.
+  5. source/app.manifest & source/StoreAppHelper/AppManager.cs:
+     Switched helper execution level to asInvoker so helpers inherit host elevation and
+     added non-elevated current-user fallback in PackageManager query.
