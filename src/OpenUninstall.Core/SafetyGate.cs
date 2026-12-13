@@ -1,10 +1,9 @@
-using System.Text.RegularExpressions;
-
 namespace OpenUninstall.Core;
 
 /// <summary>
-/// 严格三态安全红线闸门（纵深防御）：
-/// 1) 系统关键路径/键、受保护容器根目录、自身备份/回收站目录、以及通过 NTFS 符号链接/联接点逃逸至受保护位置的路径永久拒绝
+/// 纵深防御三态安全红线闸门（防系统损坏、防注册表破坏、防蓝屏）：
+/// 1) 系统核心目录、引导/EFI、Windows 安全组件、内核驱动文件 (.sys)、受保护用户容器（含重定向 SpecialFolder）、
+///    自身回收站/备份目录、父目录 NTFS 符号链接/联接点逃逸、核心系统/MSI/COM 接口注册表枝永久拒绝（任何参数不可绕过）
 /// 2) 沙箱内目标默认允许（供安全测试与演练）
 /// 3) 沙箱外真实目标必须显式允许（allowReal = true）
 /// </summary>
@@ -18,12 +17,23 @@ public static class SafetyGate
         @"\windows",
         @"\$recycle.bin",
         @"\system volume information",
-        @"\program files\windowsapps",
-        @"\programdata\microsoft",
-        @"\programdata\package cache",
+        @"\efi",
         @"\boot",
         @"\recovery",
-        @"\perflogs"
+        @"\perflogs",
+        @"\program files\windowsapps",
+        @"\program files\windows defender",
+        @"\program files\windows security",
+        @"\program files\windowspowershell",
+        @"\program files (x86)\windows defender",
+        @"\program files (x86)\microsoft\edgewebview",
+        @"\programdata\microsoft",
+        @"\programdata\package cache"
+    };
+
+    private static readonly HashSet<string> BlockedBootRootFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bootmgr", "bootnxt", "bootmgr.efi", "ntldr", "pagefile.sys", "hiberfil.sys", "swapfile.sys"
     };
 
     private static readonly string[] ProtectedRelativeContainers =
@@ -45,11 +55,33 @@ public static class SafetyGate
         @"hkey_local_machine\hardware",
         @"hkey_local_machine\bcd00000000",
         @"hkey_local_machine\software\microsoft\windows nt",
+        @"hkey_local_machine\software\wow6432node\microsoft\windows nt",
         @"hkey_local_machine\software\microsoft\windows\currentversion\installer",
+        @"hkey_local_machine\software\wow6432node\microsoft\windows\currentversion\installer",
+        @"hkey_local_machine\software\microsoft\windows\currentversion\shareddlls",
+        @"hkey_local_machine\software\classes\installer",
+        @"hkey_local_machine\software\classes\interface",
+        @"hkey_local_machine\software\classes\wow6432node\interface",
         @"hkey_local_machine\software\policies",
+        @"hkey_local_machine\software\wow6432node\policies",
+        @"hkey_local_machine\software\microsoft\cryptography",
+        @"hkey_local_machine\software\microsoft\windows defender",
+        @"hkey_local_machine\software\microsoft\ole",
+        @"hkey_local_machine\software\microsoft\rpc",
+        @"hkey_local_machine\software\microsoft\com3",
+        @"hkey_local_machine\software\microsoft\wbem",
+        @"hkey_local_machine\software\microsoft\net framework setup",
+        @"hkey_local_machine\software\microsoft\windowsupdate",
+        @"hkey_local_machine\software\microsoft\directx",
+        @"hkey_local_machine\software\microsoft\drivers",
+        @"hkey_local_machine\software\microsoft\systemcertificates",
+        @"hkey_current_user\software\microsoft\windows nt",
         @"hkey_current_user\software\policies",
+        @"hkey_current_user\software\classes\interface",
         @"hkey_current_user\control panel",
         @"hkey_current_user\environment",
+        @"hkey_classes_root\installer",
+        @"hkey_classes_root\interface",
         @"hkey_users\.default"
     };
 
@@ -57,6 +89,12 @@ public static class SafetyGate
     {
         @"hkey_local_machine\software",
         @"hkey_local_machine\software\classes",
+        @"hkey_local_machine\software\classes\clsid",
+        @"hkey_local_machine\software\classes\typelib",
+        @"hkey_local_machine\software\classes\appid",
+        @"hkey_local_machine\software\classes\wow6432node",
+        @"hkey_local_machine\software\classes\wow6432node\clsid",
+        @"hkey_local_machine\software\classes\wow6432node\typelib",
         @"hkey_local_machine\software\wow6432node",
         @"hkey_local_machine\software\wow6432node\classes",
         @"hkey_local_machine\software\microsoft",
@@ -67,7 +105,6 @@ public static class SafetyGate
         @"hkey_local_machine\software\microsoft\windows\currentversion\runonce",
         @"hkey_local_machine\software\microsoft\windows\currentversion\explorer",
         @"hkey_local_machine\software\microsoft\windows\currentversion\app paths",
-        @"hkey_local_machine\software\microsoft\windows\currentversion\shareddlls",
         @"hkey_local_machine\software\wow6432node\microsoft",
         @"hkey_local_machine\software\wow6432node\microsoft\windows",
         @"hkey_local_machine\software\wow6432node\microsoft\windows\currentversion",
@@ -78,6 +115,8 @@ public static class SafetyGate
         @"hkey_local_machine\software\wow6432node\microsoft\windows\currentversion\app paths",
         @"hkey_current_user\software",
         @"hkey_current_user\software\classes",
+        @"hkey_current_user\software\classes\clsid",
+        @"hkey_current_user\software\classes\typelib",
         @"hkey_current_user\software\microsoft",
         @"hkey_current_user\software\microsoft\windows",
         @"hkey_current_user\software\microsoft\windows\currentversion",
@@ -86,7 +125,6 @@ public static class SafetyGate
         @"hkey_current_user\software\microsoft\windows\currentversion\runonce",
         @"hkey_current_user\software\microsoft\windows\currentversion\explorer",
         @"hkey_classes_root\clsid",
-        @"hkey_classes_root\interface",
         @"hkey_classes_root\typelib",
         @"hkey_classes_root\appid",
         @"hkey_classes_root\*",
@@ -95,6 +133,18 @@ public static class SafetyGate
         @"hkey_classes_root\drive",
         @"hkey_classes_root\exefile",
         @"hkey_classes_root\lnkfile"
+    };
+
+    /// <summary>
+    /// 严禁整树删除的一级系统/硬件厂商注册表根键（SOFTWARE\&lt;Vendor&gt; 或 SOFTWARE\Wow6432Node\&lt;Vendor&gt;）
+    /// </summary>
+    public static readonly HashSet<string> ProtectedVendorRootNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft", "Windows", "Intel", "NVIDIA Corporation", "AMD", "ATI", "ATI Technologies",
+        "Realtek", "Realtek Semiconductor Corp.", "ASUS", "ASUSTeK Computer Inc.",
+        "Qualcomm", "Broadcom", "Synaptics", "Logitech", "Dell", "HP", "Lenovo",
+        "ODBC", "Policies", "Classes", "Clients", "RegisteredApplications",
+        "Khronos", "Vulkan", "OpenCL", "DirectX", "Wow6432Node", "Partners"
     };
 
     public static string SandboxDir
@@ -158,9 +208,8 @@ public static class SafetyGate
         {
             var current = canonicalPath;
             var tailParts = new Stack<string>();
-
-            // 回溯到第一个在磁盘上实际存在的祖先（但不解引路径最末端的链接本身，因为删除链接本身是安全的）
             var isFirst = true;
+
             while (!string.IsNullOrEmpty(current) && !IsDriveRoot(current))
             {
                 if (!isFirst && Directory.Exists(current))
@@ -190,7 +239,7 @@ public static class SafetyGate
         }
         catch
         {
-            // 解析失败时回退至原规范路径
+            // 回退至规范路径
         }
 
         return canonicalPath;
@@ -273,7 +322,7 @@ public static class SafetyGate
                 return true;
         }
 
-        // 同时保护 Windows 实际重定向后的已知文件夹（如用户将桌面/文档/图片迁移到 D:\ 或 OneDrive）
+        // 动态保护 Windows 重定向后的已知文件夹（例如迁移到 D:\ 或 OneDrive 的图片/文档/桌面）
         Environment.SpecialFolder[] specialFolders =
         {
             Environment.SpecialFolder.UserProfile,
@@ -308,7 +357,7 @@ public static class SafetyGate
                 return true;
         }
 
-        // 保护 OpenUninstall 自身的回收站与备份根目录（防止残留扫描误删自身回滚数据）
+        // 保护 OpenUninstall 自身的回收站与备份目录
         var trashRoot = CanonicalizePath(CorePaths.TrashRootDir);
         var backupRoot = CanonicalizePath(CorePaths.BackupRootDir);
         var baseData = CanonicalizePath(CorePaths.BaseDataDir);
@@ -320,7 +369,7 @@ public static class SafetyGate
         return false;
     }
 
-    private static SafetyVerdict CheckSingleCanonicalPathPermanentRules(string full)
+    private static SafetyVerdict CheckSingleCanonicalPathPermanentRules(string full, bool inSandbox)
     {
         if (string.IsNullOrEmpty(full))
             return new SafetyVerdict(false, "无效路径");
@@ -339,6 +388,16 @@ public static class SafetyGate
                 return new SafetyVerdict(false, "系统关键路径，永久拒绝");
         }
 
+        // 拦截磁盘根目录引导/分页系统文件（bootmgr / pagefile.sys / hiberfil.sys 等）
+        var parentDir = Path.GetDirectoryName(full);
+        var leafName = Path.GetFileName(full);
+        if (!string.IsNullOrEmpty(parentDir) && IsDriveRoot(parentDir) && BlockedBootRootFiles.Contains(leafName))
+            return new SafetyVerdict(false, "系统引导或内核分页文件，永久拒绝");
+
+        // 防蓝屏红线：严禁清理/删除任意内核驱动 (.sys) 文件（沙箱测试路径除外）
+        if (!inSandbox && leafName.EndsWith(".sys", StringComparison.OrdinalIgnoreCase))
+            return new SafetyVerdict(false, "内核驱动文件 (.sys)，禁止删除以防系统蓝屏");
+
         if (IsProtectedContainerPath(full))
             return new SafetyVerdict(false, "受保护的系统、用户容器或备份根目录，永久拒绝");
 
@@ -351,21 +410,21 @@ public static class SafetyGate
             return new SafetyVerdict(false, "空路径");
 
         var full = CanonicalizePath(path);
-        var perm = CheckSingleCanonicalPathPermanentRules(full);
+        var realResolved = ResolveRealAncestorPath(full);
+        var inSandbox = PathHasPrefix(full, SandboxDir) && PathHasPrefix(realResolved, SandboxDir);
+
+        var perm = CheckSingleCanonicalPathPermanentRules(full, inSandbox);
         if (!perm.Allowed)
             return perm;
 
-        // 二次防线：校验解析父目录软链/联接点后的真实落点，杜绝符号链接逃逸
-        var realResolved = ResolveRealAncestorPath(full);
         if (!realResolved.Equals(full, StringComparison.OrdinalIgnoreCase))
         {
-            var realPerm = CheckSingleCanonicalPathPermanentRules(realResolved);
+            var realPerm = CheckSingleCanonicalPathPermanentRules(realResolved, inSandbox);
             if (!realPerm.Allowed)
                 return new SafetyVerdict(false, $"父路径包含符号链接指向受保护区域（{realPerm.Reason}），永久拒绝");
         }
 
-        // 沙箱判定必须对词法路径与真实解析路径同时成立，禁止从沙箱内通过软链逃逸
-        if (PathHasPrefix(full, SandboxDir) && PathHasPrefix(realResolved, SandboxDir))
+        if (inSandbox)
             return new SafetyVerdict(true, "sandbox");
 
         if (!allowReal)
@@ -397,6 +456,46 @@ public static class SafetyGate
         return head + rest;
     }
 
+    /// <summary>
+    /// 判断是否为 SOFTWARE\&lt;Vendor&gt; 或 SOFTWARE\Wow6432Node\&lt;Vendor&gt; 一级厂商根键，并返回厂商名。
+    /// </summary>
+    public static bool TryGetTopLevelSoftwareVendor(string normKey, out string vendorName)
+    {
+        vendorName = string.Empty;
+        string[] prefixes =
+        {
+            @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432NODE\",
+            @"HKEY_CURRENT_USER\SOFTWARE\WOW6432NODE\",
+            @"HKEY_LOCAL_MACHINE\SOFTWARE\",
+            @"HKEY_CURRENT_USER\SOFTWARE\"
+        };
+        foreach (var p in prefixes)
+        {
+            if (normKey.StartsWith(p, StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = normKey[p.Length..];
+                if (!string.IsNullOrEmpty(rest) && !rest.Contains('\\'))
+                {
+                    vendorName = rest;
+                    return true;
+                }
+                return false;
+            }
+        }
+        return false;
+    }
+
+    public static bool IsClassesShellOrPersistentHandler(string normKey)
+    {
+        if (!normKey.StartsWith(@"HKEY_LOCAL_MACHINE\SOFTWARE\CLASSES\", StringComparison.OrdinalIgnoreCase) &&
+            !normKey.StartsWith(@"HKEY_CURRENT_USER\SOFTWARE\CLASSES\", StringComparison.OrdinalIgnoreCase) &&
+            !normKey.StartsWith(@"HKEY_CLASSES_ROOT\", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return normKey.Contains(@"\ShellEx", StringComparison.OrdinalIgnoreCase) ||
+               normKey.EndsWith(@"\PersistentHandler", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static SafetyVerdict CheckRegistryKey(string? key, bool allowReal)
     {
         if (string.IsNullOrWhiteSpace(key))
@@ -412,11 +511,17 @@ public static class SafetyGate
         foreach (var blocked in BlockedRegPrefixes)
         {
             if (PathHasPrefix(norm, blocked))
-                return new SafetyVerdict(false, "系统关键注册表键，永久拒绝");
+                return new SafetyVerdict(false, "系统/MSI/COM 核心注册表键，永久拒绝");
         }
 
         if (ProtectedContainerRegKeys.Contains(norm))
             return new SafetyVerdict(false, "受保护的注册表容器根键，永久拒绝");
+
+        if (IsClassesShellOrPersistentHandler(norm))
+            return new SafetyVerdict(false, "系统资源管理器 ShellEx / PersistentHandler 扩展键，禁止删除以防 Explorer 异常");
+
+        if (TryGetTopLevelSoftwareVendor(norm, out var vendor) && ProtectedVendorRootNames.Contains(vendor))
+            return new SafetyVerdict(false, $"受保护的硬件/系统厂商根键（{vendor}），禁止整树删除");
 
         if (PathHasPrefix(norm, SandboxRegRoot))
             return new SafetyVerdict(true, "sandbox");
@@ -439,7 +544,7 @@ public static class SafetyGate
         foreach (var blocked in BlockedRegPrefixes)
         {
             if (PathHasPrefix(norm, blocked))
-                return new SafetyVerdict(false, "系统关键注册表键，永久拒绝");
+                return new SafetyVerdict(false, "系统核心注册表键，永久拒绝");
         }
 
         // 在受保护容器键（如 ...\Run）下禁止删空值名

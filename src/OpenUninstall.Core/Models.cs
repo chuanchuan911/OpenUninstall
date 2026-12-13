@@ -24,6 +24,8 @@ public sealed record AppItemDto
     public bool IsOrphaned { get; init; }
     public bool HasStartups { get; init; }
     public bool IsValid { get; init; }
+    public string RiskLevel { get; init; } = "normal";      // normal / caution / critical
+    public string RiskReason { get; init; } = "";
     public string CertPublisher { get; init; } = "";
     public bool? CertValid { get; init; }
     public string IconUrl { get; init; } = "";

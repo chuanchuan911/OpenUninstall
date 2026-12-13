@@ -214,7 +214,9 @@ public static class RollbackTrashService
 
     public static void SaveManifest(string manifestPath, TrashManifest manifest)
     {
-        File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, JsonOpts));
+        var tmp = manifestPath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(manifest, JsonOpts));
+        File.Move(tmp, manifestPath, overwrite: true);
     }
 
     public static TrashManifest? ReadManifest(string manifestPath)
@@ -248,6 +250,7 @@ public static class RollbackTrashService
             };
         }
 
+        var batchRoot = SafetyGate.CanonicalizePath(Path.GetDirectoryName(manifestPath));
         var restored = 0;
         var failed = 0;
         var details = new List<string>();
@@ -265,6 +268,16 @@ public static class RollbackTrashService
                         details.Add($"安全拦截: {item.OriginalPath} ({v.Reason})");
                         continue;
                     }
+
+                    // 防止被篡改的 manifest.json 指向回收站批次目录以外的源文件
+                    var savedCanon = SafetyGate.CanonicalizePath(item.SavedPath);
+                    if (string.IsNullOrEmpty(batchRoot) || !SafetyGate.PathHasPrefix(savedCanon, batchRoot))
+                    {
+                        failed++;
+                        details.Add($"安全拦截: 备份源路径不在当前回收站批次目录内 ({item.SavedPath})");
+                        continue;
+                    }
+
                     var parent = Path.GetDirectoryName(item.OriginalPath);
                     if (!string.IsNullOrWhiteSpace(parent))
                         Directory.CreateDirectory(parent);
@@ -272,18 +285,18 @@ public static class RollbackTrashService
                     bool ok;
                     if (item.Kind == "dir")
                     {
-                        if (!Directory.Exists(item.SavedPath)) { failed++; continue; }
-                        try { Directory.Move(item.SavedPath, item.OriginalPath); ok = true; }
-                        catch { ok = CopyDirectoryNoFollow(item.SavedPath, item.OriginalPath) && RemoveDirectorySafe(item.SavedPath); }
+                        if (!Directory.Exists(savedCanon)) { failed++; continue; }
+                        try { Directory.Move(savedCanon, item.OriginalPath); ok = true; }
+                        catch { ok = CopyDirectoryNoFollow(savedCanon, item.OriginalPath) && RemoveDirectorySafe(savedCanon); }
                     }
                     else
                     {
-                        if (!File.Exists(item.SavedPath)) { failed++; continue; }
-                        try { File.Move(item.SavedPath, item.OriginalPath, overwrite: true); ok = true; }
+                        if (!File.Exists(savedCanon)) { failed++; continue; }
+                        try { File.Move(savedCanon, item.OriginalPath, overwrite: true); ok = true; }
                         catch
                         {
-                            File.Copy(item.SavedPath, item.OriginalPath, overwrite: true);
-                            File.Delete(item.SavedPath);
+                            File.Copy(savedCanon, item.OriginalPath, overwrite: true);
+                            File.Delete(savedCanon);
                             ok = true;
                         }
                     }
@@ -293,7 +306,14 @@ public static class RollbackTrashService
                 }
                 else if (item.Kind == "regKey")
                 {
-                    var res = RegBackupService.RestoreBackup(item.SavedPath, apply: true, allowReal: allowReal);
+                    var savedCanon = SafetyGate.CanonicalizePath(item.SavedPath);
+                    if (string.IsNullOrEmpty(batchRoot) || !SafetyGate.PathHasPrefix(savedCanon, batchRoot))
+                    {
+                        failed++;
+                        details.Add($"安全拦截: 注册表备份文件不在当前批次目录内 ({item.SavedPath})");
+                        continue;
+                    }
+                    var res = RegBackupService.RestoreBackup(savedCanon, apply: true, allowReal: allowReal);
                     if (res.Ok) { restored++; details.Add($"已还原注册表: {item.OriginalPath}"); }
                     else { failed++; details.Add($"失败: {item.OriginalPath} ({res.Error})"); }
                 }

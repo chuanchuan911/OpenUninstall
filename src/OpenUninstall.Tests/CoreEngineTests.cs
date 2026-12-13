@@ -260,4 +260,87 @@ public class CoreEngineTests
             j.Kind is "dir" or "file" &&
             SafetyGate.PathHasPrefix(SafetyGate.CanonicalizePath(j.Path), canonInstall));
     }
+
+    [Fact]
+    public void SafetyGate_BlocksBsodKernelDriversBootFilesAndCoreComMsiRegistry()
+    {
+        // 防蓝屏/防损坏系统启动与安全组件文件
+        Assert.False(SafetyGate.CheckPath(@"D:\SomeApp\myfilter.sys", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\Program Files\DriverApp\bus.SYS", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\bootmgr", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\pagefile.sys", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\EFI\Microsoft\Boot\bootmgfw.efi", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\Program Files\Windows Defender\MpCmdRun.exe", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\Program Files (x86)\Microsoft\EdgeWebView\Application", true).Allowed);
+
+        // 防破坏 MSI 数据库、COM 接口、资源管理器 ShellEx、硬件厂商根键、系统安全注册表
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Classes\Installer\Products\ABCDEF", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKCR\Installer\Products\ABCDEF", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Classes\Interface\{11111111-2222-3333-4444-555555555555}", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Classes\.txt\ShellEx\{BB2E617C-0920-11d1-9A0B-00C04FC2D6C1}", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Classes\.pdf\PersistentHandler", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Intel", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\NVIDIA Corporation", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Realtek", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Wow6432Node\Microsoft\Windows NT\CurrentVersion", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Microsoft\Cryptography", true).Allowed);
+        Assert.False(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\Microsoft\Windows Defender", true).Allowed);
+
+        // 允许删除具体子软件键（不误伤正常应用残留）
+        Assert.True(SafetyGate.CheckRegistryKey(@"HKCU\Software\MyIndependentApp", true).Allowed);
+        Assert.True(SafetyGate.CheckRegistryKey(@"HKLM\SOFTWARE\NVIDIA Corporation\SomeSpecificApp", true).Allowed);
+    }
+
+    [Fact]
+    public void BcuEngine_ClassifiesDriversSystemComponentsAndRuntimesCorrectly()
+    {
+        var (l1, _) = BcuEngineService.ClassifyAppRisk(new UninstallTools.ApplicationUninstallerEntry { DisplayName = "Intel(R) Serial IO" });
+        var (l2, _) = BcuEngineService.ClassifyAppRisk(new UninstallTools.ApplicationUninstallerEntry { DisplayName = "NVIDIA 图形驱动程序 610.88" });
+        var (l3, _) = BcuEngineService.ClassifyAppRisk(new UninstallTools.ApplicationUninstallerEntry { DisplayName = "Realtek Ethernet Controller Driver" });
+        var (l4, _) = BcuEngineService.ClassifyAppRisk(new UninstallTools.ApplicationUninstallerEntry { DisplayName = "Microsoft Edge WebView2 Runtime" });
+        var (l5, _) = BcuEngineService.ClassifyAppRisk(new UninstallTools.ApplicationUninstallerEntry { DisplayName = "Microsoft Visual C++ 2022 Redistributable (x64)" });
+        var (l6, _) = BcuEngineService.ClassifyAppRisk(new UninstallTools.ApplicationUninstallerEntry { DisplayName = "Notepad++" });
+
+        Assert.Equal("critical", l1);
+        Assert.Equal("critical", l2);
+        Assert.Equal("critical", l3);
+        Assert.Equal("critical", l4);
+        Assert.Equal("caution", l5);
+        Assert.Equal("normal", l6);
+    }
+
+    [Fact]
+    public void RollbackTrash_BlocksTamperedManifestSavedPathOutsideBatch()
+    {
+        var batchDir = Path.Combine(SafetyGate.SandboxDir, "tampered_batch_test");
+        var mfPath = Path.Combine(batchDir, "manifest.json");
+        var destPath = Path.Combine(SafetyGate.SandboxDir, "tampered_out.txt");
+        Directory.CreateDirectory(batchDir);
+        try
+        {
+            var mf = new RollbackTrashService.TrashManifest
+            {
+                Created = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                TargetName = "TamperTest",
+                TrashDir = batchDir,
+                Items = new List<RollbackTrashService.ManifestEntry>
+                {
+                    new() { Kind = "file", OriginalPath = destPath, SavedPath = @"C:\Windows\win.ini" }
+                }
+            };
+            RollbackTrashService.SaveManifest(mfPath, mf);
+
+            var res = RollbackTrashService.RestoreBatch(mfPath, apply: true, allowReal: false);
+            Assert.False(res.Ok);
+            Assert.Equal(0, res.Restored);
+            Assert.Equal(1, res.Failed);
+            Assert.False(File.Exists(destPath));
+        }
+        finally
+        {
+            RollbackTrashService.RemoveDirectorySafe(batchDir);
+            if (File.Exists(destPath)) File.Delete(destPath);
+        }
+    }
 }

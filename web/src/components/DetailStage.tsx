@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Copy,
   FolderOpen,
@@ -335,6 +336,25 @@ export function DetailStage({
               </div>
             </div>
           </div>
+
+          {/* Risk Notice for Hardware Drivers / Core System / Shared Runtimes */}
+          {focusedApp.riskLevel && focusedApp.riskLevel !== "normal" && (
+            <div
+              className="rounded-xl border px-3.5 py-2.5 flex items-start gap-2.5 text-[12px] leading-relaxed"
+              style={{
+                backgroundColor:
+                  focusedApp.riskLevel === "critical" ? "var(--danger-soft)" : "var(--warning-soft)",
+                borderColor:
+                  focusedApp.riskLevel === "critical"
+                    ? "color-mix(in srgb, var(--danger) 35%, transparent)"
+                    : "color-mix(in srgb, var(--warning) 35%, transparent)",
+                color: focusedApp.riskLevel === "critical" ? "var(--danger)" : "var(--warning)",
+              }}
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{focusedApp.riskReason}</span>
+            </div>
+          )}
 
           {/* Confident Action Row */}
           <div className="space-y-2.5">

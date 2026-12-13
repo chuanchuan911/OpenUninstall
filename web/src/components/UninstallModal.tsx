@@ -42,8 +42,17 @@ export function UninstallModal({
   onCompleted,
   onToast,
 }: UninstallModalProps) {
+  const criticalApps = useMemo(
+    () => apps.filter((a) => a.isProtected || a.riskLevel === "critical"),
+    [apps]
+  );
+  const cautionApps = useMemo(
+    () => apps.filter((a) => !a.isProtected && a.riskLevel === "caution"),
+    [apps]
+  );
   const [step, setStep] = useState<Step>("confirm");
-  const [silent, setSilent] = useState(initialSilent);
+  // 高危硬件驱动/系统组件默认关闭静默模式，优先走官方交互向导降低蓝屏/断网风险
+  const [silent, setSilent] = useState(() => (criticalApps.length > 0 ? false : initialSilent));
   const [autoScanJunk, setAutoScanJunk] = useState(defaultAutoScanJunk);
   const [confirmProtected, setConfirmProtected] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -52,8 +61,6 @@ export function UninstallModal({
   const [cleaning, setCleaning] = useState(false);
   const [cleanResult, setCleanResult] = useState<CleanJunkResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const protectedApps = useMemo(() => apps.filter((a) => a.isProtected), [apps]);
 
   const totalSizeKb = useMemo(
     () => apps.reduce((acc, a) => acc + Math.max(0, a.sizeKb), 0),
@@ -196,7 +203,7 @@ export function UninstallModal({
                 />
               </div>
 
-              {protectedApps.length > 0 && (
+              {criticalApps.length > 0 && (
                 <div
                   className="rounded-xl border p-3.5 space-y-2.5"
                   style={{
@@ -206,10 +213,10 @@ export function UninstallModal({
                 >
                   <div className="flex items-start gap-2 text-[12.5px]" style={{ color: "var(--danger)" }}>
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="font-semibold">包含受系统标记保护的程序</div>
-                      <div className="text-[11.5px] mt-0.5 opacity-90">
-                        {protectedApps.map((a) => a.name).join("、")} 被系统标记为受保护组件，卸载可能影响部分 Windows 功能。
+                    <div className="space-y-1">
+                      <div className="font-semibold">高危警告：包含硬件驱动或系统核心组件（可能导致蓝屏 / 黑屏 / 断网）</div>
+                      <div className="text-[11.5px] opacity-90">
+                        涉及项目：{criticalApps.map((a) => a.name).join("、")}。已自动为您取消勾选静默模式，强烈建议先确认是否真的需要卸载。
                       </div>
                     </div>
                   </div>
@@ -220,8 +227,24 @@ export function UninstallModal({
                       onChange={(e) => setConfirmProtected(e.target.checked)}
                       className="accent-red-500"
                     />
-                    <span>我已了解风险，确认卸载上述受保护程序</span>
+                    <span>我已明确了解蓝屏、断网或系统异常风险，仍确认继续卸载</span>
                   </label>
+                </div>
+              )}
+
+              {cautionApps.length > 0 && criticalApps.length === 0 && (
+                <div
+                  className="rounded-xl border p-3 flex items-start gap-2 text-[12px]"
+                  style={{
+                    backgroundColor: "var(--warning-soft)",
+                    borderColor: "color-mix(in srgb, var(--warning) 35%, transparent)",
+                    color: "var(--warning)",
+                  }}
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    注意：{cautionApps.map((a) => a.name).join("、")} 属于公共共享运行库，卸载可能导致其他游戏或软件无法启动。
+                  </span>
                 </div>
               )}
 
@@ -400,7 +423,7 @@ export function UninstallModal({
               </button>
               <button
                 type="button"
-                disabled={protectedApps.length > 0 && !confirmProtected}
+                disabled={criticalApps.length > 0 && !confirmProtected}
                 onClick={startUninstall}
                 className="h-9 px-4.5 rounded-xl text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                 style={{ backgroundColor: "var(--danger)", color: "#ffffff" }}

@@ -22,6 +22,8 @@ export interface AppItem {
   isOrphaned: boolean;
   hasStartups: boolean;
   isValid: boolean;
+  riskLevel?: "normal" | "caution" | "critical" | string;
+  riskReason?: string;
   certPublisher: string;
   certValid: boolean | null;
   iconUrl: string;

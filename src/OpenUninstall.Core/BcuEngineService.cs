@@ -12,6 +12,7 @@ using UninstallTools.Factory;
 using UninstallTools.Junk;
 using UninstallTools.Junk.Confidence;
 using UninstallTools.Junk.Containers;
+using UninstallTools.Startup.Service;
 using UninstallTools.Uninstaller;
 
 namespace OpenUninstall.Core;
@@ -662,6 +663,14 @@ public sealed class BcuEngineService
                         }
                         else if (dto.Kind == "startup" && raw != null)
                         {
+                            // 防蓝屏红线：严禁通过 WMI 删除 Windows 服务 (HKLM\SYSTEM\CurrentControlSet\Services)
+                            if (raw is StartupJunkNode sjn && sjn.Entry is ServiceEntry)
+                            {
+                                blocked++;
+                                failed++;
+                                errors.Add($"防蓝屏安全拦截：禁止删除系统/驱动服务 {dto.Path}");
+                                continue;
+                            }
                             if (!allowReal)
                             {
                                 blocked++;
@@ -1162,10 +1171,17 @@ public sealed class BcuEngineService
                 }
             }
 
-            // 2. 映射 BCUninstaller 全部深度残留结果（叠加共享目录校验 + 活动程序保护）
+            // 2. 映射 BCUninstaller 全部深度残留结果（叠加共享目录校验 + 活动程序保护 + COM/服务/厂商根键防护）
+            var otherPublishers = new HashSet<string>(
+                allSnapshot
+                    .Where(e => !targetList.Any(t => ComputeEntryId(t) == ComputeEntryId(e)))
+                    .Select(e => (e.Publisher ?? "").Trim())
+                    .Where(p => p.Length >= 3),
+                StringComparer.OrdinalIgnoreCase);
+
             foreach (var r in bcuResults)
             {
-                var dto = MapJunkDto(r, otherInstalledRoots, liveInstallDirs, liveRegKeys, out var dedupeKey);
+                var dto = MapJunkDto(r, otherInstalledRoots, otherPublishers, liveInstallDirs, liveRegKeys, out var dedupeKey);
                 if (dto == null || !seenPaths.Add(dedupeKey))
                     continue;
                 _junkById[dto.Id] = r;
@@ -1194,9 +1210,84 @@ public sealed class BcuEngineService
         return dtos;
     }
 
+    private static bool IsLiveComClsidKey(string normRegPath)
+    {
+        if (!normRegPath.Contains(@"\CLSID\{", StringComparison.OrdinalIgnoreCase))
+            return false;
+        try
+        {
+            using var inproc = RegBackupService.OpenKey(normRegPath + @"\InprocServer32", writable: false);
+            var dllPath = inproc?.GetValue(null) as string;
+            if (!string.IsNullOrWhiteSpace(dllPath))
+            {
+                var expanded = SafetyGate.CanonicalizePath(dllPath);
+                if (!string.IsNullOrEmpty(expanded) && File.Exists(expanded))
+                    return true;
+            }
+            using var localSrv = RegBackupService.OpenKey(normRegPath + @"\LocalServer32", writable: false);
+            var exeRaw = localSrv?.GetValue(null) as string;
+            if (!string.IsNullOrWhiteSpace(exeRaw))
+            {
+                var parsed = ProcessTools.SeparateArgsFromCommand(exeRaw);
+                var exePath = SafetyGate.CanonicalizePath(parsed.FileName);
+                if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                    return true;
+            }
+        }
+        catch
+        {
+            // 保守处理
+        }
+        return false;
+    }
+
+    private static bool IsSharedVendorRootRegistryKey(string normRegPath, HashSet<string> otherPublishers, out string reason)
+    {
+        reason = "";
+        if (!SafetyGate.TryGetTopLevelSoftwareVendor(normRegPath, out var vendor))
+            return false;
+
+        try
+        {
+            using var key = RegBackupService.OpenKey(normRegPath, writable: false);
+            if (key != null)
+            {
+                var subs = key.GetSubKeyNames();
+                if (subs.Length >= 2)
+                {
+                    reason = $"厂商一级根键（{vendor}）下含 {subs.Length} 个子程序配置，禁止整树删除";
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            reason = $"无法完整检查厂商根键（{vendor}）子项，已自动保护";
+            return true;
+        }
+
+        if (otherPublishers.Any(p =>
+            p.Equals(vendor, StringComparison.OrdinalIgnoreCase) ||
+            (vendor.Length >= 4 && p.Contains(vendor, StringComparison.OrdinalIgnoreCase))))
+        {
+            reason = $"机器上仍有同一厂商（{vendor}）的其他已装软件，禁止整树删除厂商根键";
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsClassesRegistryPath(string normRegPath)
+    {
+        return normRegPath.StartsWith(@"HKEY_LOCAL_MACHINE\SOFTWARE\CLASSES\", StringComparison.OrdinalIgnoreCase) ||
+               normRegPath.StartsWith(@"HKEY_CURRENT_USER\SOFTWARE\CLASSES\", StringComparison.OrdinalIgnoreCase) ||
+               normRegPath.StartsWith(@"HKEY_CLASSES_ROOT\", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static JunkItemDto? MapJunkDto(
         IJunkResult r,
         IReadOnlyList<(string RootPath, string AppName)> otherInstalledRoots,
+        HashSet<string> otherPublishers,
         HashSet<string> liveInstallDirs,
         HashSet<string> liveRegKeys,
         out string dedupeKey)
@@ -1274,17 +1365,31 @@ public sealed class BcuEngineService
             safety = SafetyGate.CheckRegistryKey(path, allowReal: true);
             if (safety.Allowed && liveRegKeys.Any(live => SafetyGate.PathHasPrefix(path, live) || SafetyGate.PathHasPrefix(live, path)))
                 safety = new SafetyVerdict(false, "目标程序尚未卸载，已保护其活动注册表卸载键");
+            else if (safety.Allowed && IsLiveComClsidKey(path))
+                safety = new SafetyVerdict(false, "该 COM CLSID 指向的 DLL/EXE 仍存在于磁盘，禁止误删以防破坏系统或关联程序");
+            else if (safety.Allowed && IsSharedVendorRootRegistryKey(path, otherPublishers, out var vendorReason))
+                safety = new SafetyVerdict(false, vendorReason);
             dedupeKey = $"regKey|{path}";
         }
         else if (r is StartupJunkNode sjn)
         {
             kind = "startup";
-            kindLabel = "启动项";
-            path = sjn.GetDisplayName();
-            detail = "启动项（清理后不支持自动回滚，请人工核对）";
-            safety = stillInstalledTarget
-                ? new SafetyVerdict(false, "目标程序尚未卸载，已保护其活动启动项")
-                : new SafetyVerdict(true, "manual-only");
+            if (sjn.Entry is ServiceEntry)
+            {
+                kindLabel = "系统服务";
+                path = sjn.GetDisplayName();
+                detail = "Windows 系统/驱动服务（防蓝屏红线：禁止在此删除服务）";
+                safety = new SafetyVerdict(false, "Windows 服务位于 HKLM\\SYSTEM，禁止通过残留清理删除以防蓝屏或断网");
+            }
+            else
+            {
+                kindLabel = "启动项";
+                path = sjn.GetDisplayName();
+                detail = "启动项（清理后不支持自动回滚，请人工核对）";
+                safety = stillInstalledTarget
+                    ? new SafetyVerdict(false, "目标程序尚未卸载，已保护其活动启动项")
+                    : new SafetyVerdict(true, "manual-only");
+            }
             dedupeKey = $"startup|{path}";
         }
         else
@@ -1299,9 +1404,12 @@ public sealed class BcuEngineService
 
         // 严谨默认勾选策略：
         // 1) 必须通过安全闸门
-        // 2) 若目标程序本身尚未卸载，一律不默认勾选任何项（避免用户顺手点清理删掉正在使用的软件配置）
-        // 3) 仅可完全回滚的 dir/file/regKey/regValue 且置信度为 VeryGood/Good 时才默认勾选
+        // 2) 若目标程序本身尚未卸载，一律不默认勾选任何项
+        // 3) 任何 HKLM/HKCU Classes (COM/CLSID/ProgID) 键一律不自动默认勾选，需人工复核
+        // 4) 仅可完全回滚的 dir/file/regKey/regValue 且置信度为 VeryGood/Good 时才默认勾选
+        var isClassesKey = (kind is "regKey" or "regValue") && IsClassesRegistryPath(path);
         var defaultChecked = !stillInstalledTarget &&
+            !isClassesKey &&
             safety.Allowed &&
             confLevel is ConfidenceLevel.VeryGood or ConfidenceLevel.Good &&
             kind is "dir" or "file" or "regKey" or "regValue";
@@ -1377,6 +1485,8 @@ public sealed class BcuEngineService
         long sizeKb = e.EstimatedSize.GetKbSize();
         if (sizeKb < 0) sizeKb = 0;
 
+        var (riskLevel, riskReason) = ClassifyAppRisk(e);
+
         return new AppItemDto
         {
             Id = id,
@@ -1399,10 +1509,51 @@ public sealed class BcuEngineService
             IsOrphaned = e.IsOrphaned,
             HasStartups = e.HasStartups,
             IsValid = e.IsValid,
+            RiskLevel = riskLevel,
+            RiskReason = riskReason,
             CertPublisher = "",
             CertValid = null,
             IconUrl = $"https://icons.openuninstall.local/icon?id={Uri.EscapeDataString(id)}"
         };
+    }
+
+    public static (string Level, string Reason) ClassifyAppRisk(ApplicationUninstallerEntry e)
+    {
+        var name = e.DisplayName ?? "";
+        var pub = e.Publisher ?? "";
+        var combined = $"{name} {pub}";
+
+        if (e.IsProtected)
+            return ("critical", "Windows 系统标记受保护组件，卸载可能破坏系统核心功能");
+
+        // 高危硬件/内核驱动（蓝屏、黑屏、断网、输入失灵高发源）
+        string[] driverKeywords =
+        {
+            "Driver", "驱动", "Chipset", "Serial IO", "Management Engine", "ME WMI",
+            "Ethernet", "Wi-Fi", "WLAN", "Wireless", "Bluetooth", "Audio Driver",
+            "图形驱动", "Graphics", "Display Driver", "PhysX", "ViGEm", "Bus Driver",
+            "Virtual Audio", "VBCABLE", "NVMe", "RAID", "ACPI", "Realtek", "Intel(R) Icls",
+            "Dynamic Application Loader", "Platform Controllers"
+        };
+        if (driverKeywords.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase)))
+            return ("critical", "硬件/内核驱动程序：卸载或静默批删可能导致蓝屏、黑屏、断网或外设失灵");
+
+        // 本工具自身与 Windows 核心运行环境依赖
+        if (name.Contains("Edge WebView2", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Windows Subsystem for Linux", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Windows App Runtime", StringComparison.OrdinalIgnoreCase))
+            return ("critical", "Windows 核心运行组件（WebView2/WSL）：卸载会导致 OpenUninstall 及大量现代应用无法启动");
+
+        // 共享运行库（谨慎）
+        string[] runtimeKeywords =
+        {
+            "Visual C++", "Redistributable", ".NET Runtime", ".NET Desktop Runtime",
+            ".NET Host", "Universal CRT", "DirectX", "XNA Framework", "OpenAL", "Vulkan"
+        };
+        if (runtimeKeywords.Any(k => combined.Contains(k, StringComparison.OrdinalIgnoreCase)))
+            return ("caution", "公共共享运行库：许多游戏和桌面软件依赖它，不建议随意卸载");
+
+        return ("normal", "");
     }
 
     public static string ComputeEntryId(ApplicationUninstallerEntry e)

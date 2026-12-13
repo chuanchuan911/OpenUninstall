@@ -183,14 +183,19 @@ public static class RegBackupService
                 var bytes = string.IsNullOrEmpty(snap.Base64Value)
                     ? Array.Empty<byte>()
                     : Convert.FromBase64String(snap.Base64Value);
-                key.SetValue(snap.Name, bytes, kind);
+                var safeKind = kind == RegistryValueKind.None ? RegistryValueKind.None : RegistryValueKind.Binary;
+                key.SetValue(snap.Name, bytes, safeKind);
                 break;
         }
     }
 
-    private static void BackupRecursive(RegistryKey key, string relPath, int depth, List<RegKeySnapshot> output)
+    private static void BackupRecursive(RegistryKey key, string relPath, int depth, List<RegKeySnapshot> output, ref int skippedCount)
     {
-        if (depth > MaxDepth) return;
+        if (depth > MaxDepth)
+        {
+            skippedCount++;
+            return;
+        }
 
         var ks = new RegKeySnapshot { RelativePath = relPath };
         foreach (var vName in key.GetValueNames())
@@ -203,7 +208,7 @@ public static class RegBackupService
             }
             catch
             {
-                // 跳过不可读值
+                skippedCount++;
             }
         }
         output.Add(ks);
@@ -214,11 +219,13 @@ public static class RegBackupService
             {
                 using var sub = key.OpenSubKey(subName, writable: false);
                 if (sub != null)
-                    BackupRecursive(sub, relPath + "\\" + subName, depth + 1, output);
+                    BackupRecursive(sub, relPath + "\\" + subName, depth + 1, output, ref skippedCount);
+                else
+                    skippedCount++;
             }
             catch
             {
-                // 跳过无权限子键
+                skippedCount++;
             }
         }
     }
@@ -237,12 +244,21 @@ public static class RegBackupService
             RootKey = norm
         };
 
-        BackupRecursive(root, "", 0, doc.Keys);
+        var skipped = 0;
+        BackupRecursive(root, "", 0, doc.Keys, ref skipped);
+        // 严格无损原则：若有子键/值无权限读取或超过深度截断，则拒绝判定备份成功，防止删掉无法完整还原的注册表树！
+        if (skipped > 0)
+            return (false, doc.Keys.Count, doc.Keys.Sum(k => k.Values.Count));
+
         var dir = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrWhiteSpace(dir))
             Directory.CreateDirectory(dir);
 
-        File.WriteAllText(filePath, JsonSerializer.Serialize(doc, JsonOpts));
+        // 原子写入（先落盘 .tmp 再替换，防断电/崩溃产生半截损坏 JSON）
+        var tmpFile = filePath + ".tmp";
+        File.WriteAllText(tmpFile, JsonSerializer.Serialize(doc, JsonOpts));
+        File.Move(tmpFile, filePath, overwrite: true);
+
         var valCount = doc.Keys.Sum(k => k.Values.Count);
         return (true, doc.Keys.Count, valCount);
     }

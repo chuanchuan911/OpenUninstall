@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): exposed Entry property as public so host safety gate can block ServiceEntry deletion.
 */
 
 using System;
@@ -18,7 +19,7 @@ namespace UninstallTools.Junk.Containers
 
         public static readonly ConfidenceRecord ConfidenceStartupMatched = new(6, Localisation.Confidence_Startup_StartupMatched);
 
-        internal StartupEntryBase Entry { get; }
+        public StartupEntryBase Entry { get; }
 
         public override void Backup(string backupDirectory)
         {

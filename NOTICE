@@ -35,3 +35,6 @@ Summary of modifications made to vendored BCUninstaller sources under third_part
   5. source/app.manifest & source/StoreAppHelper/AppManager.cs:
      Switched helper execution level to asInvoker so helpers inherit host elevation and
      added non-elevated current-user fallback in PackageManager query.
+  6. source/UninstallTools/Junk/Containers/StartupJunkNode.cs:
+     Exposed StartupJunkNode.Entry as public so OpenUninstall's SafetyGate can explicitly
+     block ServiceEntry (Windows service) deletions during junk cleanup.
