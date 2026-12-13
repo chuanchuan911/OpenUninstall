@@ -496,7 +496,7 @@ public static class SafetyGate
         return win32Error is 1920 or 1921 or 4391 or 4392 or 4393 or 4394;
     }
 
-    private static bool IsUnsafeOrNonDosLinkTarget(string? rawLinkTarget)
+    internal static bool IsUnsafeOrNonDosLinkTarget(string? rawLinkTarget)
     {
         if (string.IsNullOrWhiteSpace(rawLinkTarget) || ContainsControlChars(rawLinkTarget))
             return true;

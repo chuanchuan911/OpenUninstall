@@ -1175,16 +1175,23 @@ public class CoreEngineTests
 
         try
         {
-            void MakeJunction(string link, string target)
+            bool TryMakeJunction(string link, string target)
             {
                 var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
                 {
                     UseShellExecute = false,
-                    CreateNoWindow = true
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
                 };
                 using var p = System.Diagnostics.Process.Start(psi)!;
                 p.WaitForExit(5000);
-                Assert.Equal(0, p.ExitCode);
+                return p.ExitCode == 0;
+            }
+
+            void MakeJunction(string link, string target)
+            {
+                Assert.True(TryMakeJunction(link, target), $"mklink /J failed for {link} -> {target}");
             }
 
             string GetSystemVolumeGuidPrefix()
@@ -1207,13 +1214,23 @@ public class CoreEngineTests
                 return @"\\?\Volume{11111111-2222-3333-4444-555555555555}\";
             }
 
+            // 无论当前 Windows 版本是否允许 mklink /J 写入非 DOS 命名空间目标，均必须严格拦截这类 LinkTarget（防 .NET 剥离 \??\ 后按 CWD 误解析）
+            Assert.True(SafetyGate.IsUnsafeOrNonDosLinkTarget(@"Volume{11111111-2222-3333-4444-555555555555}\Windows\System32"));
+            Assert.True(SafetyGate.IsUnsafeOrNonDosLinkTarget(@"GLOBALROOT\Device\HarddiskVolume1\Windows"));
+            Assert.True(SafetyGate.IsUnsafeOrNonDosLinkTarget(@"Device\HarddiskVolume1\Windows"));
+            Assert.True(SafetyGate.IsUnsafeOrNonDosLinkTarget(@"\\?\GLOBALROOT\Device\HarddiskVolume1\Windows"));
+            Assert.True(SafetyGate.IsUnsafeOrNonDosLinkTarget(@"\\?\Volume{11111111-2222-3333-4444-555555555555}\Windows"));
+            Assert.True(SafetyGate.IsUnsafeOrNonDosLinkTarget(@"\\server\share\dir"));
+            Assert.True(SafetyGate.IsUnsafeOrNonDosLinkTarget(@"C:relative\dir"));
+            Assert.False(SafetyGate.IsUnsafeOrNonDosLinkTarget(@"C:\Temp\SafeDir"));
+
             var volPrefix = GetSystemVolumeGuidPrefix();
             MakeJunction(loopA, loopB);
             MakeJunction(loopB, loopA);
             MakeJunction(danglingWin, @"C:\Windows\NonExistentRedTeamDir_" + Guid.NewGuid().ToString("N")[..8]);
-            MakeJunction(globWin, @"\\?\GLOBALROOT\Device\HarddiskVolume1\Windows");
-            MakeJunction(volWinNonEx, volPrefix + @"Windows\NonExistentVolDir_" + Guid.NewGuid().ToString("N")[..8]);
-            MakeJunction(hopToVol, volWinNonEx);
+            var hasGlobWin = TryMakeJunction(globWin, @"\\?\GLOBALROOT\Device\HarddiskVolume1\Windows");
+            var hasVolWin = TryMakeJunction(volWinNonEx, volPrefix + @"Windows\NonExistentVolDir_" + Guid.NewGuid().ToString("N")[..8]);
+            var hasHopToVol = hasVolWin && TryMakeJunction(hopToVol, volWinNonEx);
             MakeJunction(batchLoopA, batchLoopB);
             MakeJunction(batchLoopB, batchLoopA);
             File.WriteAllText(savedGood, "payload");
@@ -1231,37 +1248,49 @@ public class CoreEngineTests
             Assert.False(SafetyGate.CheckPath(Path.Combine(danglingWin, "target.txt"), allowReal: true).Allowed);
             Assert.False(SafetyGate.CheckPath(Path.Combine(danglingWin, "target.txt"), allowReal: false).Allowed);
 
-            Assert.False(SafetyGate.TryResolveFinalPath(Path.Combine(globWin, "System32", "cmd.exe"), out var globResolved));
-            Assert.Equal(string.Empty, globResolved);
-            Assert.False(SafetyGate.CheckPath(Path.Combine(globWin, "System32", "cmd.exe"), allowReal: true).Allowed);
+            if (hasGlobWin)
+            {
+                Assert.False(SafetyGate.TryResolveFinalPath(Path.Combine(globWin, "System32", "cmd.exe"), out var globResolved));
+                Assert.Equal(string.Empty, globResolved);
+                Assert.False(SafetyGate.CheckPath(Path.Combine(globWin, "System32", "cmd.exe"), allowReal: true).Allowed);
+            }
 
-            Assert.False(SafetyGate.TryResolveFinalPath(Path.Combine(volWinNonEx, "evil.txt"), out var volResolved));
-            Assert.Equal(string.Empty, volResolved);
-            Assert.False(SafetyGate.CheckPath(Path.Combine(volWinNonEx, "evil.txt"), allowReal: true).Allowed);
+            if (hasVolWin)
+            {
+                Assert.False(SafetyGate.TryResolveFinalPath(Path.Combine(volWinNonEx, "evil.txt"), out var volResolved));
+                Assert.Equal(string.Empty, volResolved);
+                Assert.False(SafetyGate.CheckPath(Path.Combine(volWinNonEx, "evil.txt"), allowReal: true).Allowed);
+            }
 
-            Assert.False(SafetyGate.TryResolveFinalPath(Path.Combine(hopToVol, "evil.txt"), out var hopResolved));
-            Assert.Equal(string.Empty, hopResolved);
-            Assert.False(SafetyGate.CheckPath(Path.Combine(hopToVol, "evil.txt"), allowReal: true).Allowed);
+            if (hasHopToVol)
+            {
+                Assert.False(SafetyGate.TryResolveFinalPath(Path.Combine(hopToVol, "evil.txt"), out var hopResolved));
+                Assert.Equal(string.Empty, hopResolved);
+                Assert.False(SafetyGate.CheckPath(Path.Combine(hopToVol, "evil.txt"), allowReal: true).Allowed);
+            }
 
             // RollbackTrashService.RestoreBatch 对目标路径或备份源路径经过循环/Volume GUID 重解析点的条目均严格 Fail-Closed
+            var mfItems = new List<RollbackTrashService.ManifestEntry>
+            {
+                new() { Kind = "file", OriginalPath = Path.Combine(loopA, "out.txt"), SavedPath = savedGood },
+                new() { Kind = "file", OriginalPath = Path.Combine(testRoot, "normal_out.txt"), SavedPath = Path.Combine(batchLoopA, "in.txt") }
+            };
+            if (hasVolWin)
+                mfItems.Add(new() { Kind = "file", OriginalPath = Path.Combine(volWinNonEx, "escaped.txt"), SavedPath = savedGood });
+
             var mf = new RollbackTrashService.TrashManifest
             {
                 Created = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                 TargetName = "CircularReparseRestoreTest",
                 TrashDir = batchDir,
-                Items = new List<RollbackTrashService.ManifestEntry>
-                {
-                    new() { Kind = "file", OriginalPath = Path.Combine(loopA, "out.txt"), SavedPath = savedGood },
-                    new() { Kind = "file", OriginalPath = Path.Combine(testRoot, "normal_out.txt"), SavedPath = Path.Combine(batchLoopA, "in.txt") },
-                    new() { Kind = "file", OriginalPath = Path.Combine(volWinNonEx, "escaped.txt"), SavedPath = savedGood }
-                }
+                Items = mfItems
             };
             RollbackTrashService.SaveManifest(mfPath, mf);
 
             var res = RollbackTrashService.RestoreBatch(mfPath, apply: true, allowReal: false);
             Assert.False(res.Ok);
             Assert.Equal(0, res.Restored);
-            Assert.Equal(3, res.Failed);
+            Assert.Equal(mfItems.Count, res.Failed);
         }
         finally
         {
