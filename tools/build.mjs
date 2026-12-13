@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const SIGN_THUMBPRINT = process.env.OU_SIGN_THUMBPRINT || "194D1DBBFF51C6C233EF7CA16117B5A7890FF114";
+const SIGN_THUMBPRINT = (process.env.OU_SIGN_THUMBPRINT || "").trim();
 
 function run(cmd, args, cwd = ROOT) {
   console.log(`\n> ${cmd} ${args.join(" ")}`);
@@ -64,9 +64,9 @@ for (const doc of ["LICENSE", "NOTICE", "THIRD_PARTY.md", "README.md"]) {
 }
 fs.copyFileSync(path.join(ROOT, "third_party", "bcu", "Licence.txt"), path.join(distDir, "BCU-LICENSE.txt"));
 
-// 5. Optional local Authenticode signing if local build cert exists
+// 5. Optional local Authenticode signing when OU_SIGN_THUMBPRINT is provided
 const signtool = findSignTool();
-if (signtool && !process.env.OU_NO_SIGN) {
+if (SIGN_THUMBPRINT && signtool && !process.env.OU_NO_SIGN) {
   for (const bin of ["OpenUninstall.exe", "oucli.exe"]) {
     const target = path.join(distDir, bin);
     const res = spawnSync(signtool, ["sign", "/sha1", SIGN_THUMBPRINT, "/fd", "SHA256", target], {
@@ -78,6 +78,8 @@ if (signtool && !process.env.OU_NO_SIGN) {
       console.log(`[SIGN] Skipped signing ${bin} (cert unavailable or signtool returned ${res.status})`);
     }
   }
+} else {
+  console.log("[SIGN] Skipped Authenticode signing (set OU_SIGN_THUMBPRINT to sign binaries)");
 }
 
 console.log(`\n[BUILD OK] Portable build ready at: ${distDir}`);
