@@ -80,6 +80,7 @@ public sealed record CleanJunkResultDto
     public long FreedKb { get; init; }
     public string TrashDir { get; init; } = "";
     public string ManifestPath { get; init; } = "";
+    public List<string> CleanedIds { get; init; } = new();
     public List<string> Errors { get; init; } = new();
 }
 
@@ -165,6 +166,13 @@ public static class CorePaths
         }
     }
 
+    private static readonly HashSet<string> WindowsReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     public static string SanitizeFileName(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return "item";
@@ -172,6 +180,11 @@ public static class CorePaths
         var chars = name.Select(c => invalid.Contains(c) || char.IsControl(c) ? '_' : c).ToArray();
         var cleaned = new string(chars).Trim().TrimEnd('.', ' ');
         if (cleaned.Length > 60) cleaned = cleaned[..60].TrimEnd('.', ' ');
-        return string.IsNullOrWhiteSpace(cleaned) ? "item" : cleaned;
+        if (string.IsNullOrWhiteSpace(cleaned)) return "item";
+        // 避免 Windows 保留设备名（如 CON / NUL / AUX / COM1，含 CON.regbak.json 也会被 Win32 当作设备句柄）
+        var stem = cleaned.Split('.')[0];
+        if (WindowsReservedDeviceNames.Contains(stem))
+            cleaned = "_" + cleaned;
+        return cleaned;
     }
 }

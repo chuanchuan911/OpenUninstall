@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -61,6 +61,7 @@ export function UninstallModal({
   const [cleaning, setCleaning] = useState(false);
   const [cleanResult, setCleanResult] = useState<CleanJunkResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
 
   const totalSizeKb = useMemo(
     () => apps.reduce((acc, a) => acc + Math.max(0, a.sizeKb), 0),
@@ -68,18 +69,23 @@ export function UninstallModal({
   );
 
   const startUninstall = async () => {
+    if (inFlightRef.current) return;
+    if (criticalApps.length > 0 && !confirmProtected) return;
+    inFlightRef.current = true;
     setStep("running");
     setErrorMsg(null);
+    const effectiveSilent = criticalApps.length > 0 ? false : silent;
     try {
       const res = await bridge.uninstallBatch(
         apps.map((a) => a.id),
-        silent,
-        autoScanJunk
+        effectiveSilent,
+        autoScanJunk,
+        criticalApps.length > 0 ? confirmProtected : false
       );
       setResult(res);
       const defaults = new Set<string>();
       for (const j of res.detectedJunk) {
-        if (j.defaultChecked) defaults.add(j.id);
+        if (j.defaultChecked && j.safetyAllowed) defaults.add(j.id);
       }
       setSelectedJunkIds(defaults);
       setStep("result");
@@ -87,22 +93,32 @@ export function UninstallModal({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
       setStep("result");
+    } finally {
+      inFlightRef.current = false;
     }
   };
 
   const handleCleanSelectedJunk = async () => {
-    if (!result || selectedJunkIds.size === 0) return;
+    if (!result || selectedJunkIds.size === 0 || inFlightRef.current) return;
+    inFlightRef.current = true;
     setCleaning(true);
     try {
       const label = apps.length === 1 ? apps[0].name : `batch-${apps.length}-apps`;
       const res = await bridge.cleanJunk(Array.from(selectedJunkIds), label);
       setCleanResult(res);
       setStep("cleaned");
-      onToast(`已安全清理 ${res.deleted} 项残留并生成回滚清单`);
+      if (res.ok) {
+        onToast(`已安全清理 ${res.deleted} 项残留并生成回滚清单`);
+      } else if (res.deleted > 0) {
+        onToast(`已移入回收站 ${res.deleted} 项，${res.failed} 项失败或被拦截`);
+      } else {
+        onToast(res.errors[0] || `清理失败：共 ${res.failed} 项未完成`);
+      }
       onCompleted();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
+      inFlightRef.current = false;
       setCleaning(false);
     }
   };
@@ -191,8 +207,13 @@ export function UninstallModal({
               <div className="divide-y border-y" style={{ borderColor: "var(--hairline)" }}>
                 <ModalSwitch
                   label="极速静默卸载"
-                  desc="自动追加 MSI / NSIS / Inno / Squirrel 静默参数"
-                  checked={silent}
+                  desc={
+                    criticalApps.length > 0
+                      ? "含高危硬件驱动/系统组件时强制关闭静默模式，必须走官方交互向导"
+                      : "自动追加 MSI / NSIS / Inno / Squirrel 静默参数"
+                  }
+                  checked={criticalApps.length > 0 ? false : silent}
+                  disabled={criticalApps.length > 0}
                   onChange={setSilent}
                 />
                 <ModalSwitch
@@ -295,15 +316,15 @@ export function UninstallModal({
 
               {result && (
                 <div className="divide-y border-y" style={{ borderColor: "var(--hairline)" }}>
-                  {result.results.map((r) => (
+                  {result.results.map((r, idx) => (
                     <div
-                      key={r.appId}
+                      key={`${r.appId || "item"}-${idx}`}
                       className="py-2.5 flex items-center justify-between gap-2 text-[12.5px]"
                       style={{ borderColor: "var(--hairline)" }}
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         {r.ok ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: "var(--success)" }} />
+                          <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: r.error ? "var(--warning)" : "var(--success)" }} />
                         ) : (
                           <XCircle className="w-4 h-4 shrink-0" style={{ color: "var(--danger)" }} />
                         )}
@@ -312,10 +333,10 @@ export function UninstallModal({
                         </span>
                       </div>
                       <span
-                        className="text-[11.5px] shrink-0"
-                        style={{ color: r.ok ? "var(--success)" : "var(--danger)" }}
+                        className="text-[11.5px] shrink-0 text-right max-w-[55%] break-words"
+                        style={{ color: r.ok ? (r.error ? "var(--warning)" : "var(--success)") : "var(--danger)" }}
                       >
-                        {r.ok ? "已卸载" : r.error || `退出码 ${r.exitCode}`}
+                        {r.ok ? (r.error || "已卸载") : r.error || `退出码 ${r.exitCode}`}
                       </span>
                     </div>
                   ))}
@@ -396,13 +417,39 @@ export function UninstallModal({
 
           {step === "cleaned" && cleanResult && (
             <div className="py-6 text-center space-y-2.5">
-              <CheckCircle2 className="w-9 h-9 mx-auto" style={{ color: "var(--success)" }} />
+              {cleanResult.ok ? (
+                <CheckCircle2 className="w-9 h-9 mx-auto" style={{ color: "var(--success)" }} />
+              ) : cleanResult.deleted > 0 ? (
+                <AlertTriangle className="w-9 h-9 mx-auto" style={{ color: "var(--warning)" }} />
+              ) : (
+                <XCircle className="w-9 h-9 mx-auto" style={{ color: "var(--danger)" }} />
+              )}
               <div className="text-[15px] font-semibold" style={{ color: "var(--ink-primary)" }}>
-                已安全移入回收站 {cleanResult.deleted} 项（释放 {formatSizeKb(cleanResult.freedKb)}）
+                {cleanResult.ok
+                  ? `已安全移入回收站 ${cleanResult.deleted} 项（释放 ${formatSizeKb(cleanResult.freedKb)}）`
+                  : `清理完成：成功 ${cleanResult.deleted} 项，失败/拦截 ${cleanResult.failed} 项`}
               </div>
-              <div className="text-[11.5px] mono break-all" style={{ color: "var(--ink-muted)" }}>
-                {cleanResult.manifestPath}
-              </div>
+              {cleanResult.manifestPath && (
+                <div className="text-[11.5px] mono break-all" style={{ color: "var(--ink-muted)" }}>
+                  {cleanResult.manifestPath}
+                </div>
+              )}
+              {cleanResult.errors && cleanResult.errors.length > 0 && (
+                <div
+                  className="mt-2 text-left rounded-xl border p-3 mono text-[11px] space-y-1 max-h-36 overflow-y-auto"
+                  style={{
+                    backgroundColor: "var(--bg-control)",
+                    borderColor: "var(--hairline)",
+                    color: "var(--ink-secondary)",
+                  }}
+                >
+                  {cleanResult.errors.map((err, idx) => (
+                    <div key={idx} className="break-all">
+                      {err}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -498,15 +545,17 @@ function ModalSwitch({
   label,
   desc,
   checked,
+  disabled,
   onChange,
 }: {
   label: string;
   desc: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (val: boolean) => void;
 }) {
   return (
-    <div className="py-3 flex items-center justify-between gap-4" style={{ borderColor: "var(--hairline)" }}>
+    <div className="py-3 flex items-center justify-between gap-4" style={{ borderColor: "var(--hairline)", opacity: disabled ? 0.55 : 1 }}>
       <div>
         <div className="text-[13px] font-medium" style={{ color: "var(--ink-primary)" }}>
           {label}
@@ -517,8 +566,9 @@ function ModalSwitch({
       </div>
       <button
         type="button"
-        onClick={() => onChange(!checked)}
-        className="w-9.5 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center"
+        disabled={disabled}
+        onClick={() => !disabled && onChange(!checked)}
+        className="w-9.5 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer disabled:cursor-not-allowed shrink-0 flex items-center"
         style={{
           backgroundColor: checked ? "var(--success)" : "var(--hairline-strong)",
           justifyContent: checked ? "flex-end" : "flex-start",

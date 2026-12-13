@@ -18,7 +18,7 @@ namespace UninstallTools.Factory.InfoAdders
 {
     public class FastSizeGenerator : IMissingInfoAdder
     {
-        private static bool _everythingAvailable;
+        private static volatile bool _everythingAvailable;
 
         static FastSizeGenerator()
         {

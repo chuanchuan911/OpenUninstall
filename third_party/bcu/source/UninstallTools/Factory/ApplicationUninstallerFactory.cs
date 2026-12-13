@@ -71,13 +71,16 @@ namespace UninstallTools.Factory
                         if (UninstallToolsGlobalConfig.UninstallerFactoryCache != null)
                             ApplyCache(registryResults, UninstallToolsGlobalConfig.UninstallerFactoryCache, InfoAdder);
 
-                        var installLocAddProgress = new ListGenerationProgress(currentStep++, totalStepCount, Localisation.Progress_GatherUninstallerInfo);
+                        var installLocStep = currentStep++;
+                        var installLocAddProgress = new ListGenerationProgress(installLocStep, totalStepCount, Localisation.Progress_GatherUninstallerInfo);
                         callback(installLocAddProgress);
 
                         FactoryThreadedHelpers.GenerateMissingInformation(registryResults, InfoAdder, null, true, report =>
                         {
-                            installLocAddProgress.Inner = report;
-                            callback(installLocAddProgress);
+                            callback(new ListGenerationProgress(installLocStep, totalStepCount, Localisation.Progress_GatherUninstallerInfo)
+                            {
+                                Inner = report
+                            });
                         });
                     }
                     else
@@ -142,12 +145,15 @@ namespace UninstallTools.Factory
                 if (UninstallToolsGlobalConfig.UninstallerFactoryCache != null)
                     ApplyCache(mergedResults, UninstallToolsGlobalConfig.UninstallerFactoryCache, InfoAdder);
 
-                var infoAddProgress = new ListGenerationProgress(currentStep++, totalStepCount, Localisation.Progress_GeneratingInfo);
+                var infoAddStep = currentStep++;
+                var infoAddProgress = new ListGenerationProgress(infoAddStep, totalStepCount, Localisation.Progress_GeneratingInfo);
                 callback(infoAddProgress);
                 FactoryThreadedHelpers.GenerateMissingInformation(mergedResults, InfoAdder, msiProducts, false, report =>
                 {
-                    infoAddProgress.Inner = report;
-                    callback(infoAddProgress);
+                    callback(new ListGenerationProgress(infoAddStep, totalStepCount, Localisation.Progress_GeneratingInfo)
+                    {
+                        Inner = report
+                    });
                 });
 
                 // Cache missing information to speed up future scans

@@ -32,6 +32,7 @@ interface DetailStageProps {
 export function DetailStage({
   focusedApp,
   selectedApps,
+  defaultSilent,
   onRemoveFromSelection,
   onClearSelection,
   onUninstall,
@@ -73,6 +74,8 @@ export function DetailStage({
   if (isBatchMode) {
     const orderedSelected = [...selectedApps].sort((a, b) => b.sizeKb - a.sizeKb);
     const totalKb = orderedSelected.reduce((acc, a) => acc + Math.max(0, a.sizeKb), 0);
+    const hasCriticalInBatch = orderedSelected.some((a) => a.isProtected || a.riskLevel === "critical");
+    const primaryBatchSilent = defaultSilent && !hasCriticalInBatch;
     return (
       <aside
         className="w-[43%] min-w-[380px] max-w-[540px] shrink-0 flex flex-col h-full overflow-hidden"
@@ -142,7 +145,7 @@ export function DetailStage({
             <div className="space-y-2.5">
               <button
                 type="button"
-                onClick={() => onUninstall(selectedApps, true)}
+                onClick={() => onUninstall(selectedApps, primaryBatchSilent)}
                 className="w-full h-11 rounded-xl font-medium text-[13.5px] flex items-center justify-center gap-2 transition-opacity hover:opacity-92 cursor-pointer"
                 style={{
                   backgroundColor: "var(--danger)",
@@ -150,7 +153,11 @@ export function DetailStage({
                 }}
               >
                 <Zap className="w-4 h-4" />
-                <span>极速静默批量卸载 ({selectedApps.length})</span>
+                <span>
+                  {primaryBatchSilent
+                    ? `极速静默批量卸载 (${selectedApps.length})`
+                    : `批量交互式卸载 (${selectedApps.length})`}
+                </span>
               </button>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
@@ -287,10 +294,27 @@ export function DetailStage({
               {cert?.certPublisher && (
                 <div
                   className="inline-flex items-center gap-1.5 text-[11.5px] mt-2"
-                  style={{ color: "var(--success)" }}
+                  style={{
+                    color:
+                      cert.certValid === false
+                        ? "var(--danger)"
+                        : cert.certValid === true
+                        ? "var(--success)"
+                        : "var(--ink-muted)",
+                  }}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>数字签名：{cert.certPublisher}</span>
+                  {cert.certValid === false ? (
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                  ) : (
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {cert.certValid === false
+                      ? `数字签名未通过校验：${cert.certPublisher}`
+                      : cert.certValid === true
+                      ? `数字签名已验证：${cert.certPublisher}`
+                      : `签名主体：${cert.certPublisher}`}
+                  </span>
                 </div>
               )}
             </div>
@@ -357,18 +381,28 @@ export function DetailStage({
           )}
 
           {/* Confident Action Row */}
+          {(() => {
+            const isCriticalSingle = focusedApp.isProtected || focusedApp.riskLevel === "critical";
+            const primarySilent = defaultSilent && !isCriticalSingle;
+            return (
           <div className="space-y-2.5">
             <button
               type="button"
-              onClick={() => onUninstall([focusedApp], true)}
+              onClick={() => onUninstall([focusedApp], primarySilent)}
               className="w-full h-10.5 rounded-xl font-medium text-[13.5px] flex items-center justify-center gap-2 transition-opacity hover:opacity-92 cursor-pointer"
               style={{
                 backgroundColor: "var(--danger)",
                 color: "#ffffff",
               }}
             >
-              {focusedApp.quietPossible ? <Zap className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
-              <span>{focusedApp.quietPossible ? "极速静默卸载并扫残留" : "卸载并自动清扫残留"}</span>
+              {primarySilent && focusedApp.quietPossible ? <Zap className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
+              <span>
+                {primarySilent && focusedApp.quietPossible
+                  ? "极速静默卸载并扫残留"
+                  : isCriticalSingle
+                  ? "交互式卸载（高危组件）"
+                  : "卸载并自动清扫残留"}
+              </span>
             </button>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -400,6 +434,8 @@ export function DetailStage({
               </button>
             </div>
           </div>
+            );
+          })()}
 
           {/* Quiet Key-Value Spec Rows (Borderless Hairlines) */}
           <div className="divide-y" style={{ borderColor: "var(--hairline)" }}>
@@ -411,7 +447,11 @@ export function DetailStage({
               onCopy={() => copyText("loc", "安装位置", focusedApp.installLocation)}
               extraIcon={focusedApp.installLocation ? FolderOpen : undefined}
               extraTitle="在资源管理器中定位"
-              onExtra={() => bridge.revealPath(focusedApp.installLocation)}
+              onExtra={() =>
+                bridge
+                  .revealPath(focusedApp.installLocation)
+                  .catch((err) => onToast("定位目录失败：" + (err instanceof Error ? err.message : String(err))))
+              }
             />
             <SpecRow
               label="注册表项"

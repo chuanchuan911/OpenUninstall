@@ -42,7 +42,12 @@ class NativeBridge {
     if (this.initialized || !this.isNative) return;
     this.initialized = true;
     window.chrome!.webview!.addEventListener("message", (ev) => {
-      const msg = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
+      let msg: unknown;
+      try {
+        msg = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
+      } catch {
+        return;
+      }
       if (!msg || typeof msg !== "object") return;
       const rec = msg as Record<string, unknown>;
       if (rec.type === "response" && typeof rec.id === "string") {
@@ -91,7 +96,12 @@ class NativeBridge {
         resolve: resolve as (value: unknown) => void,
         reject,
       });
-      window.chrome!.webview!.postMessage({ id, method, params: params ?? {} });
+      try {
+        window.chrome!.webview!.postMessage({ id, method, params: params ?? {} });
+      } catch (err) {
+        this.pending.delete(id);
+        reject(err);
+      }
     });
   }
 
@@ -139,8 +149,8 @@ class NativeBridge {
   getAppCert = (appId: string) =>
     this.call<{ certPublisher: string; certValid: boolean | null }>("apps.getCert", { appId });
 
-  uninstallBatch = (appIds: string[], silent: boolean, autoScanJunk: boolean) =>
-    this.call<UninstallBatchResult>("apps.uninstallBatch", { appIds, silent, autoScanJunk });
+  uninstallBatch = (appIds: string[], silent: boolean, autoScanJunk: boolean, allowCritical = false) =>
+    this.call<UninstallBatchResult>("apps.uninstallBatch", { appIds, silent, autoScanJunk, allowCritical });
 
   cancelUninstall = () => this.call("apps.cancelUninstall");
 

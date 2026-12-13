@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): thread-safe log writes and route log failures to stderr/Trace so helper stdout protocols are never corrupted.
 */
 
 using System;
@@ -13,6 +14,7 @@ namespace Klocman
 {
     internal sealed class LogWriter(string path) : StreamWriter(path, true, Encoding.UTF8)
     {
+        private static readonly object LogSync = new();
         private static LogWriter _currentLogger;
 
         public static void WriteExceptionToLog(Exception ex)
@@ -28,27 +30,30 @@ namespace Klocman
         {
             if (message == null) throw new ArgumentNullException(nameof(message));
 
-            StreamWriter writer = _currentLogger;
-            try
+            lock (LogSync)
             {
-                var location = CreateLogFilenameForAssembly(Assembly.GetCallingAssembly());
+                StreamWriter writer = _currentLogger;
+                try
+                {
+                    var location = CreateLogFilenameForAssembly(Assembly.GetCallingAssembly());
 
-                if (writer == null || !writer.BaseStream.CanWrite)
-                    writer = new StreamWriter(location, true);
+                    if (writer == null || !writer.BaseStream.CanWrite)
+                        writer = new StreamWriter(location, true);
 
-                writer.Write(DateTime.UtcNow.ToLongTimeString());
-                writer.Write(" - ");
-                writer.WriteLine(message);
-
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine(@"Failed to write to log file:\n" + ex);
-            }
-            finally
-            {
-                if (writer != null && writer != _currentLogger)
-                    writer.Dispose();
+                    writer.Write(DateTime.UtcNow.ToLongTimeString());
+                    writer.Write(" - ");
+                    writer.WriteLine(message);
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine("Failed to write to log file: " + ex);
+                    try { Console.Error.WriteLine("Failed to write to log file: " + ex.Message); } catch { }
+                }
+                finally
+                {
+                    if (writer != null && writer != _currentLogger)
+                        writer.Dispose();
+                }
             }
         }
 

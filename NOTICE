@@ -38,3 +38,11 @@ Summary of modifications made to vendored BCUninstaller sources under third_part
   6. source/UninstallTools/Junk/Containers/StartupJunkNode.cs:
      Exposed StartupJunkNode.Entry as public so OpenUninstall's SafetyGate can explicitly
      block ServiceEntry (Windows service) deletions during junk cleanup.
+  7. source/HelperTools/LogWriter.cs &
+     source/UninstallTools/Factory/ApplicationUninstallerFactoryCache.cs:
+     Made LogWriter thread-safe and prevented log write failures from polluting helper
+     stdout protocols; added lock protection, Trace-only error logging, and atomic
+     temp-file writes to InfoCache.xml.
+  8. source/OculusHelper/Program.cs:
+     Fixed /uninstall exception handler to return ERROR_FUNCTION_FAILED instead of
+     ERROR_SUCCESS so failed uninstallations are never misreported as successful.

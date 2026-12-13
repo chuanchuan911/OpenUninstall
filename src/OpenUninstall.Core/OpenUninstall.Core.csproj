@@ -10,6 +10,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="OpenUninstall.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\third_party\bcu\source\UninstallTools\UninstallTools.csproj" />
     <ProjectReference Include="..\..\third_party\bcu\source\KlocTools\KlocTools.csproj" />
   </ItemGroup>

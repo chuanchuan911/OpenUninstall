@@ -60,6 +60,8 @@ export default function App() {
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const lastClickedIdRef = useRef<string | null>(null);
   const initialFocusAppliedRef = useRef(false);
+  const appsReqSeqRef = useRef(0);
+  const junkReqSeqRef = useRef(0);
 
   const [junkItems, setJunkItems] = useState<JunkItem[]>([]);
   const [scanningJunk, setScanningJunk] = useState(false);
@@ -122,11 +124,24 @@ export default function App() {
 
   const fetchApps = useCallback(
     async (forceRefresh = false, includeSystem = settings.includeSystem, scanDrives = settings.scanDrives) => {
+      const seq = ++appsReqSeqRef.current;
       setLoadingApps(true);
       try {
         const list = await bridge.listApps({ forceRefresh, includeSystem, scanDrives });
+        if (seq !== appsReqSeqRef.current) return;
         const safeList = list ?? [];
         setApps(safeList);
+        // 同步裁剪已失效的勾选与焦点 ID，防缓存陈旧错选
+        const validIds = new Set(safeList.map((x) => x.id));
+        setSelectedIds((prev) => {
+          let changed = false;
+          const next = new Set<string>();
+          for (const id of prev) {
+            if (validIds.has(id)) next.add(id);
+            else changed = true;
+          }
+          return changed ? next : prev;
+        });
         if (!initialFocusAppliedRef.current && safeList.length > 0) {
           initialFocusAppliedRef.current = true;
           const sorted = [...safeList].sort((a, b) => b.sizeKb - a.sizeKb);
@@ -139,11 +154,19 @@ export default function App() {
               setSelectedIds(new Set(sorted.slice(0, n).map((x) => x.id)));
             }
           }
+        } else {
+          setFocusedId((prev) => {
+            if (prev && validIds.has(prev)) return prev;
+            if (safeList.length === 0) return null;
+            const sorted = [...safeList].sort((a, b) => b.sizeKb - a.sizeKb);
+            return sorted[0].id;
+          });
         }
       } catch (err) {
+        if (seq !== appsReqSeqRef.current) return;
         showToast("加载应用列表失败：" + (err instanceof Error ? err.message : String(err)));
       } finally {
-        setLoadingApps(false);
+        if (seq === appsReqSeqRef.current) setLoadingApps(false);
       }
     },
     [settings.includeSystem, settings.scanDrives, showToast]
@@ -169,13 +192,11 @@ export default function App() {
   }, []);
 
   const updateSettings = (patch: Partial<AppSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      if (patch.includeSystem !== undefined || patch.scanDrives !== undefined) {
-        fetchApps(false, next.includeSystem, next.scanDrives);
-      }
-      return next;
-    });
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    if (patch.includeSystem !== undefined || patch.scanDrives !== undefined) {
+      fetchApps(false, next.includeSystem, next.scanDrives);
+    }
   };
 
   const handleToggleSelect = (id: string, shiftKey: boolean, orderedIds: string[]) => {
@@ -199,6 +220,7 @@ export default function App() {
 
   const handleScanJunkByApps = async (targetApps: AppItem[]) => {
     if (targetApps.length === 0) return;
+    const seq = ++junkReqSeqRef.current;
     setActiveView("junk");
     setScanningJunk(true);
     setJunkItems([]);
@@ -207,25 +229,30 @@ export default function App() {
     );
     try {
       const found = await bridge.scanJunkByApps(targetApps.map((a) => a.id));
+      if (seq !== junkReqSeqRef.current) return;
       setJunkItems(found ?? []);
     } catch (err) {
+      if (seq !== junkReqSeqRef.current) return;
       showToast("残留扫描失败：" + (err instanceof Error ? err.message : String(err)));
     } finally {
-      setScanningJunk(false);
+      if (seq === junkReqSeqRef.current) setScanningJunk(false);
     }
   };
 
   const handleScanJunkByName = async (name: string, publisher: string) => {
+    const seq = ++junkReqSeqRef.current;
     setScanningJunk(true);
     setJunkItems([]);
     setJunkTargetLabel(name);
     try {
       const found = await bridge.scanJunkByName(name, publisher);
+      if (seq !== junkReqSeqRef.current) return;
       setJunkItems(found ?? []);
     } catch (err) {
+      if (seq !== junkReqSeqRef.current) return;
       showToast("残留扫描失败：" + (err instanceof Error ? err.message : String(err)));
     } finally {
-      setScanningJunk(false);
+      if (seq === junkReqSeqRef.current) setScanningJunk(false);
     }
   };
 
@@ -308,7 +335,14 @@ export default function App() {
             progress={progress?.channel === "scanJunk" ? progress : null}
             targetLabel={junkTargetLabel}
             onScanByName={handleScanJunkByName}
-            onCleaned={() => fetchRecovery()}
+            onCleaned={(res, submittedIds) => {
+              const removedList = res.cleanedIds ?? (res.ok ? submittedIds : []);
+              if (removedList.length > 0) {
+                const removed = new Set(removedList);
+                setJunkItems((prev) => prev.filter((item) => !removed.has(item.id)));
+              }
+              fetchRecovery();
+            }}
             onGoToRecovery={() => {
               fetchRecovery();
               setActiveView("recovery");
@@ -323,6 +357,10 @@ export default function App() {
             loading={loadingRecovery}
             status={status}
             onRefresh={fetchRecovery}
+            onRestored={() => {
+              fetchRecovery();
+              fetchApps(true);
+            }}
             onToast={showToast}
           />
         )}

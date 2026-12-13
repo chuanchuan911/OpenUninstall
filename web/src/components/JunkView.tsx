@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Database,
   FileText,
@@ -20,7 +21,7 @@ interface JunkViewProps {
   progress: ProgressEvent | null;
   targetLabel: string;
   onScanByName: (name: string, publisher: string) => void;
-  onCleaned: (res: CleanJunkResult) => void;
+  onCleaned: (res: CleanJunkResult, submittedIds: string[]) => void;
   onGoToRecovery: () => void;
   onToast: (msg: string) => void;
 }
@@ -42,20 +43,48 @@ export function JunkView({
   const [filter, setFilter] = useState<JunkFilter>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => {
     const set = new Set<string>();
-    for (const j of items) if (j.defaultChecked) set.add(j.id);
+    for (const j of items) if (j.defaultChecked && j.safetyAllowed) set.add(j.id);
     return set;
   });
-  const [lastItemsRef, setLastItemsRef] = useState<JunkItem[]>(items);
   const [cleaning, setCleaning] = useState(false);
+  const cleaningRef = useRef(false);
   const [lastClean, setLastClean] = useState<CleanJunkResult | null>(null);
+  const prevItemIdsRef = useRef<Set<string>>(new Set(items.map((j) => j.id)));
 
-  if (items !== lastItemsRef) {
-    setLastItemsRef(items);
-    const set = new Set<string>();
-    for (const j of items) if (j.defaultChecked) set.add(j.id);
-    setSelectedIds(set);
-    setLastClean(null);
-  }
+  useEffect(() => {
+    const validIds = new Set(items.map((j) => j.id));
+    if (items.length === 0) {
+      prevItemIdsRef.current = validIds;
+      setSelectedIds(new Set());
+      if (scanning) setLastClean(null);
+      return;
+    }
+
+    // 仅当出现全新扫描产生的 ID 时重置默认勾选；清理后从原列表移除条目时绝不重新勾选用户已取消的项
+    let hasBrandNewId = false;
+    for (const id of validIds) {
+      if (!prevItemIdsRef.current.has(id)) {
+        hasBrandNewId = true;
+        break;
+      }
+    }
+    prevItemIdsRef.current = validIds;
+
+    if (hasBrandNewId) {
+      const defaults = new Set<string>();
+      for (const j of items) if (j.defaultChecked && j.safetyAllowed) defaults.add(j.id);
+      setSelectedIds(defaults);
+      return;
+    }
+
+    setSelectedIds((prev) => {
+      const kept = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) kept.add(id);
+      }
+      return kept;
+    });
+  }, [items, scanning]);
 
   const filtered = useMemo(() => {
     return items.filter((j) => {
@@ -88,23 +117,40 @@ export function JunkView({
   };
 
   const handleClean = async () => {
-    if (selectedIds.size === 0) return;
+    if (selectedIds.size === 0 || cleaningRef.current) return;
+    cleaningRef.current = true;
     setCleaning(true);
+    const ids = Array.from(selectedIds);
     try {
-      const res = await bridge.cleanJunk(Array.from(selectedIds), targetLabel || customName || "junk-cleanup");
+      const res = await bridge.cleanJunk(ids, targetLabel || customName || "junk-cleanup");
       setLastClean(res);
-      onCleaned(res);
-      onToast(`已安全移入回收站 ${res.deleted} 项残留`);
+      const removed = new Set(res.cleanedIds ?? (res.ok ? ids : []));
+      if (removed.size > 0) {
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of removed) next.delete(id);
+          return next;
+        });
+      }
+      onCleaned(res, ids);
+      if (res.ok) {
+        onToast(`已安全移入回收站 ${res.deleted} 项残留`);
+      } else if (res.deleted > 0) {
+        onToast(`已移入回收站 ${res.deleted} 项，${res.failed} 项失败或被拦截`);
+      } else {
+        onToast(res.errors[0] || `清理失败：共 ${res.failed} 项未完成`);
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err));
     } finally {
+      cleaningRef.current = false;
       setCleaning(false);
     }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customName.trim()) return;
+    if (scanning || cleaning || !customName.trim()) return;
     onScanByName(customName.trim(), customPublisher.trim());
   };
 
@@ -168,7 +214,7 @@ export function JunkView({
               />
               <button
                 type="submit"
-                disabled={scanning || !customName.trim()}
+                disabled={scanning || cleaning || !customName.trim()}
                 className="h-10.5 px-5 rounded-xl font-medium text-[13px] flex items-center gap-2 cursor-pointer disabled:opacity-45 shrink-0"
                 style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
               >
@@ -180,29 +226,67 @@ export function JunkView({
 
           {lastClean && (
             <div
-              className="rounded-xl border px-4 py-3 flex items-center justify-between gap-3"
+              className="rounded-xl border px-4 py-3 space-y-2"
               style={{
-                backgroundColor: "var(--success-soft)",
-                borderColor: "color-mix(in srgb, var(--success) 30%, transparent)",
+                backgroundColor: lastClean.ok
+                  ? "var(--success-soft)"
+                  : lastClean.deleted > 0
+                  ? "var(--warning-soft)"
+                  : "var(--danger-soft)",
+                borderColor: lastClean.ok
+                  ? "color-mix(in srgb, var(--success) 30%, transparent)"
+                  : lastClean.deleted > 0
+                  ? "color-mix(in srgb, var(--warning) 35%, transparent)"
+                  : "color-mix(in srgb, var(--danger) 35%, transparent)",
               }}
             >
-              <div className="flex items-center gap-2.5 min-w-0" style={{ color: "var(--success)" }}>
-                <ShieldCheck className="w-4.5 h-4.5 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-[13px] font-medium">
-                    已安全移入回收站 {lastClean.deleted} 项（释放 {formatSizeKb(lastClean.freedKb)}）
+              <div className="flex items-center justify-between gap-3">
+                <div
+                  className="flex items-center gap-2.5 min-w-0"
+                  style={{
+                    color: lastClean.ok
+                      ? "var(--success)"
+                      : lastClean.deleted > 0
+                      ? "var(--warning)"
+                      : "var(--danger)",
+                  }}
+                >
+                  {lastClean.ok ? (
+                    <ShieldCheck className="w-4.5 h-4.5 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4.5 h-4.5 shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium">
+                      {lastClean.ok
+                        ? `已安全移入回收站 ${lastClean.deleted} 项（释放 ${formatSizeKb(lastClean.freedKb)}）`
+                        : `清理结果：成功 ${lastClean.deleted} 项，失败/拦截 ${lastClean.failed} 项`}
+                    </div>
+                    {lastClean.manifestPath && (
+                      <div className="text-[11px] mono truncate opacity-80">{lastClean.manifestPath}</div>
+                    )}
                   </div>
-                  <div className="text-[11px] mono truncate opacity-80">{lastClean.manifestPath}</div>
                 </div>
+                {lastClean.manifestPath && (
+                  <button
+                    type="button"
+                    onClick={onGoToRecovery}
+                    className="h-8 px-3.5 rounded-lg text-[12px] font-medium cursor-pointer shrink-0"
+                    style={{ backgroundColor: "var(--success)", color: "#ffffff" }}
+                  >
+                    查看恢复
+                  </button>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={onGoToRecovery}
-                className="h-8 px-3.5 rounded-lg text-[12px] font-medium cursor-pointer shrink-0"
-                style={{ backgroundColor: "var(--success)", color: "#ffffff" }}
-              >
-                查看恢复
-              </button>
+              {lastClean.errors && lastClean.errors.length > 0 && (
+                <div className="text-[11px] mono space-y-0.5 max-h-24 overflow-y-auto opacity-85" style={{ color: "var(--ink-secondary)" }}>
+                  {lastClean.errors.slice(0, 6).map((err, idx) => (
+                    <div key={idx} className="break-all">
+                      {err}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

@@ -14,7 +14,7 @@ if (args.Length == 0)
 
 var cmd = args[0].ToLowerInvariant();
 string target = "", search = "", inFile = "";
-bool asJson = false, apply = false, allowReal = false, silent = true, verbose = false;
+bool asJson = false, apply = false, allowReal = false, silent = true, verbose = false, forceCritical = false;
 
 for (var i = 1; i < args.Length; i++)
 {
@@ -24,6 +24,7 @@ for (var i = 1; i < args.Length; i++)
         case "--verbose": verbose = true; break;
         case "--apply": apply = true; break;
         case "--allow-real": allowReal = true; break;
+        case "--force-critical": forceCritical = true; break;
         case "--silent": silent = true; break;
         case "--interactive": silent = false; break;
         case "--target" when i + 1 < args.Length: target = args[++i]; break;
@@ -85,6 +86,9 @@ try
             if (app == null)
                 return Fail($"找不到程序：{target}", 1);
 
+            if ((app.IsProtected || app.RiskLevel == "critical") && !forceCritical)
+                return Fail($"拒绝：高危硬件驱动或系统受保护组件（{app.RiskReason}），如确认风险请显式传入 --force-critical --interactive", 3);
+
             if (!string.IsNullOrWhiteSpace(app.RegistryPath))
             {
                 var v = SafetyGate.CheckRegistryKey(app.RegistryPath, allowReal);
@@ -97,13 +101,13 @@ try
             if (!apply)
             {
                 if (asJson)
-                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, dryRun = true, target = app.Name, kind = app.UninstallerKind, source = app.Source }, jsonOpts));
+                    Console.WriteLine(JsonSerializer.Serialize(new { ok = true, dryRun = true, target = app.Name, kind = app.UninstallerKind, source = app.Source, riskLevel = app.RiskLevel }, jsonOpts));
                 else
-                    Console.WriteLine($"dry-run: {app.Name} ({app.Source} / {app.UninstallerKind})");
+                    Console.WriteLine($"dry-run: {app.Name} ({app.Source} / {app.UninstallerKind} / 风险:{app.RiskLevel})");
                 return 0;
             }
 
-            var res = await engine.UninstallBatchAsync(new[] { app.Id }, silent, autoScanJunk: false, allowReal);
+            var res = await engine.UninstallBatchAsync(new[] { app.Id }, silent, autoScanJunk: false, allowReal, allowCritical: forceCritical);
             var item = res.Results.FirstOrDefault();
             if (asJson)
                 Console.WriteLine(JsonSerializer.Serialize(new { ok = res.Ok, dryRun = false, result = item }, jsonOpts));
@@ -135,7 +139,7 @@ try
                 return Fail("缺少 --target", 2);
 
             var junk = await engine.ScanJunkByNameAsync(target);
-            var safeIds = junk.Where(j => j.SafetyAllowed && j.Confidence is "veryGood" or "good").Select(j => j.Id).ToList();
+            var safeIds = junk.Where(j => j.DefaultChecked && j.SafetyAllowed).Select(j => j.Id).ToList();
 
             if (!apply)
             {
@@ -169,7 +173,7 @@ try
             else
                 Console.WriteLine(res.Ok ? res.Summary : $"失败：{res.Error}");
 
-            if (!res.Ok && (res.Error.Contains("拒绝") || res.Error.Contains("allow-real")))
+            if (!res.Ok && (res.Error.Contains("拒绝") || res.Error.Contains("安全拦截") || res.Error.Contains("allow-real")))
                 return 3;
             return res.Ok ? 0 : 1;
         }

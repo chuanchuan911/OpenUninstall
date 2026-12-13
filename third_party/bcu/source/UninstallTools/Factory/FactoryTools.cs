@@ -1,7 +1,7 @@
 /*
     Copyright (c) 2018 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
-    Modified by OpenUninstall (2026): guard Process.Start against Win32Exception and add timeout.
+    Modified by OpenUninstall (2026): guard Process.Start against Win32Exception and enforce bounded async stdout read + exit timeout.
 */
 
 using System;
@@ -11,6 +11,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using Klocman.Extensions;
 using Klocman.Forms.Tools;
 
@@ -36,16 +37,31 @@ namespace UninstallTools.Factory
                     StandardOutputEncoding = Encoding.Unicode
                 }))
                 {
+                    if (process == null) return null;
                     var sw = Stopwatch.StartNew();
-                    var output = process?.StandardOutput.ReadToEnd();
-                    process?.WaitForExit(15000);
+                    var readTask = process.StandardOutput.ReadToEndAsync();
+                    var completed = readTask.Wait(15000);
+                    var remainingMs = (int)Math.Max(100, 15000 - sw.ElapsedMilliseconds);
+                    var exited = completed && process.WaitForExit(remainingMs);
+                    if (!exited)
+                    {
+                        try { process.Kill(entireProcessTree: true); } catch { }
+                        try { readTask.Wait(500); } catch { }
+                        Trace.WriteLine($"[Helper] Timed out running {filename} {args} after {sw.ElapsedMilliseconds}ms");
+                        return null;
+                    }
                     Trace.WriteLine($"[Performance] Running command {filename} {args} took {sw.ElapsedMilliseconds}ms");
-                    return process?.ExitCode == 0 ? output : null;
+                    return process.ExitCode == 0 ? readTask.GetAwaiter().GetResult() : null;
                 }
             }
             catch (Win32Exception ex)
             {
                 Trace.WriteLine($"[Helper] Failed to start {filename}: {ex.Message}");
+                return null;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or AggregateException)
+            {
+                Trace.WriteLine($"[Helper] Error running {filename}: {ex.Message}");
                 return null;
             }
         }

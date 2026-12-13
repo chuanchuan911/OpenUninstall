@@ -63,8 +63,11 @@ namespace UninstallTools.Factory
                 var opts = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 4, 8) };
                 Parallel.ForEach(entries, opts, entry =>
                 {
-                    if (!entry.SystemComponent && !entry.IsUpdate)
-                        infoAdder.AddMissingInformation(entry, skipRunLast);
+                    // Always populate fast core metadata (InstallLocation, UninstallerKind, MSI strings) even for
+                    // SystemComponent/IsUpdate entries so shared-directory safety checks remain accurate; only skip
+                    // heavy RunLast disk size scans on hidden system components/updates.
+                    var skipHeavy = skipRunLast || entry.SystemComponent || entry.IsUpdate;
+                    infoAdder.AddMissingInformation(entry, skipHeavy);
                     if (msiProducts != null)
                         entry.IsValid = FactoryTools.CheckIsValid(entry, msiProducts);
 

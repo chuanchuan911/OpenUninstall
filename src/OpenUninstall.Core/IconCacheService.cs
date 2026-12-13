@@ -33,6 +33,9 @@ public sealed class IconCacheService
 
     public byte[]? GetRealIconPng(string appId, ApplicationUninstallerEntry? entry)
     {
+        if (string.IsNullOrWhiteSpace(appId) || entry == null)
+            return null;
+
         if (_pngCache.TryGetValue(appId, out var cached))
             return cached.Length > 0 ? cached : null;
 
@@ -58,9 +61,10 @@ public sealed class IconCacheService
         }
 
         // 2. 尝试 BCUninstaller 内置提取（支持 Store/UWP PNG、Steam、MSI 等）
+        // 注意：entry.GetIcon() 返回内部 IconBitmap 引用而非副本，切勿使用 using 提前释放！
         try
         {
-            using var icon = entry.GetIcon();
+            var icon = entry.GetIcon();
             if (icon != null)
                 return IconToPngBytes(icon);
         }
@@ -69,8 +73,10 @@ public sealed class IconCacheService
             // 忽略提取异常，继续回退
         }
 
-        // 3. 回退到安装目录或卸载器可执行文件
-        if (!string.IsNullOrWhiteSpace(entry.InstallLocation) && Directory.Exists(entry.InstallLocation))
+        // 3. 回退到安装目录或卸载器可执行文件（拒绝 UNC 路径防 SMB 离线卡死）
+        if (!string.IsNullOrWhiteSpace(entry.InstallLocation) &&
+            !entry.InstallLocation.TrimStart().StartsWith(@"\\", StringComparison.Ordinal) &&
+            Directory.Exists(entry.InstallLocation))
         {
             var bestExe = FindBestExe(entry.InstallLocation, entry.DisplayName);
             if (!string.IsNullOrWhiteSpace(bestExe))
@@ -81,6 +87,7 @@ public sealed class IconCacheService
         }
 
         if (!string.IsNullOrWhiteSpace(entry.UninstallerFullFilename) &&
+            !entry.UninstallerFullFilename.TrimStart().StartsWith(@"\\", StringComparison.Ordinal) &&
             File.Exists(entry.UninstallerFullFilename) &&
             !entry.UninstallerFullFilename.EndsWith("msiexec.exe", StringComparison.OrdinalIgnoreCase))
         {
@@ -96,11 +103,13 @@ public sealed class IconCacheService
         var s = spec.Trim();
         var idx = 0;
 
+        var wasQuoted = false;
         if (s.StartsWith('"'))
         {
             var endQuote = s.IndexOf('"', 1);
             if (endQuote > 1)
             {
+                wasQuoted = true;
                 var tail = s[(endQuote + 1)..].Trim();
                 s = s[1..endQuote];
                 if (tail.StartsWith(',') && int.TryParse(tail[1..].Trim(), out var parsed))
@@ -108,15 +117,20 @@ public sealed class IconCacheService
             }
         }
 
-        var comma = s.LastIndexOf(',');
-        if (comma > 1 && int.TryParse(s[(comma + 1)..].Trim(), out var parsed2))
+        if (!wasQuoted)
         {
-            idx = parsed2;
-            s = s[..comma].Trim();
+            var comma = s.LastIndexOf(',');
+            if (comma > 1 && int.TryParse(s[(comma + 1)..].Trim(), out var parsed2))
+            {
+                idx = parsed2;
+                s = s[..comma].Trim();
+            }
         }
 
         s = Environment.ExpandEnvironmentVariables(s.Trim('"'));
-        if (!File.Exists(s)) return null;
+        // 拒绝 UNC 网络路径防离线卡死
+        if (s.StartsWith(@"\\", StringComparison.Ordinal) || !File.Exists(s))
+            return null;
 
         // UWP / MSIX 应用常直接给 PNG 图片路径
         var ext = Path.GetExtension(s).ToLowerInvariant();
@@ -140,12 +154,12 @@ public sealed class IconCacheService
         try
         {
             var count = PrivateExtractIconsW(filePath, iconIndex, 48, 48, handles, ids, 1, 0);
-            if ((count == 0 || handles[0] == IntPtr.Zero) && iconIndex != 0)
+            if ((count == 0 || count == uint.MaxValue || handles[0] == IntPtr.Zero) && iconIndex != 0)
                 count = PrivateExtractIconsW(filePath, 0, 48, 48, handles, ids, 1, 0);
-            if (count == 0 || handles[0] == IntPtr.Zero)
+            if (count == 0 || count == uint.MaxValue || handles[0] == IntPtr.Zero)
                 count = PrivateExtractIconsW(filePath, iconIndex, 32, 32, handles, ids, 1, 0);
 
-            if (count > 0 && handles[0] != IntPtr.Zero)
+            if (count > 0 && count != uint.MaxValue && handles[0] != IntPtr.Zero)
             {
                 try
                 {
@@ -186,7 +200,9 @@ public sealed class IconCacheService
                 if (!string.IsNullOrEmpty(normName) && normBase.Contains(normName)) score += 100;
                 else if (!string.IsNullOrEmpty(normBase) && normName.Contains(normBase)) score += 50;
 
-                var len = new FileInfo(file).Length;
+                long len;
+                try { len = new FileInfo(file).Length; }
+                catch { continue; }
                 if (score > bestScore || (score == bestScore && len > bestSize))
                 {
                     bestScore = score;

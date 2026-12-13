@@ -100,10 +100,18 @@ namespace UninstallTools
             get => UninstallerFactoryCache != null;
             set
             {
-                if (value == EnableAppInfoCache) return;
-
-                if (value) ReloadCache();
-                else ClearChache();
+                if (value)
+                {
+                    if (UninstallerFactoryCache != null &&
+                        string.Equals(UninstallerFactoryCache.Filename, AppInfoCachePath, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    ReloadCache();
+                }
+                else
+                {
+                    if (UninstallerFactoryCache == null) return;
+                    ClearChache();
+                }
             }
         }
 

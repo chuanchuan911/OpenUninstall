@@ -27,6 +27,15 @@ public partial class MainWindow : Window
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr ILCreateFromPathW(string pszPath);
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    private static extern int SHOpenFolderAndSelectItems(IntPtr pidlFolder, uint cidl, IntPtr apidl, uint dwFlags);
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    private static extern void ILFree(IntPtr pidl);
+
     private readonly BcuEngineService _engine = new();
     private readonly string[] _startupArgs;
     private readonly JsonSerializerOptions _jsonOpts = new()
@@ -140,20 +149,28 @@ public partial class MainWindow : Window
             await WebView.EnsureCoreWebView2Async(env);
 
             var core = WebView.CoreWebView2;
+            var devUriAllowed = TryGetAllowedDevUri(out var allowedDevUri);
             core.Settings.AreDefaultContextMenusEnabled = false;
+#if DEBUG
             core.Settings.AreDevToolsEnabled = true;
+#else
+            core.Settings.AreDevToolsEnabled = devUriAllowed;
+#endif
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.Settings.AreHostObjectsAllowed = false;
 
-            // 防止拖拽外部文件或意外链接导航离开本地应用沙箱
+            // 防止拖拽外部文件、弹窗、iframe 或意外链接导航离开本地应用沙箱
+            core.NewWindowRequested += (_, nwArgs) => nwArgs.Handled = true;
             core.NavigationStarting += (_, navArgs) =>
             {
-                var uri = navArgs.Uri ?? "";
-                var dev = Environment.GetEnvironmentVariable("OU_DEV_URL");
-                var allowedDev = !string.IsNullOrWhiteSpace(dev) && uri.StartsWith(dev, StringComparison.OrdinalIgnoreCase);
-                if (!uri.StartsWith("https://app.local/", StringComparison.OrdinalIgnoreCase) && !allowedDev)
+                if (!IsAllowedOrigin(navArgs.Uri))
+                    navArgs.Cancel = true;
+            };
+            core.FrameNavigationStarting += (_, navArgs) =>
+            {
+                if (!IsAllowedOrigin(navArgs.Uri))
                     navArgs.Cancel = true;
             };
 
@@ -176,8 +193,9 @@ public partial class MainWindow : Window
                     "app.local", wwwroot, CoreWebView2HostResourceAccessKind.Allow);
             }
 
-            var devUrl = Environment.GetEnvironmentVariable("OU_DEV_URL");
-            var baseUrl = !string.IsNullOrWhiteSpace(devUrl) ? devUrl.TrimEnd('/') : "https://app.local";
+            var baseUrl = devUriAllowed && allowedDevUri != null
+                ? allowedDevUri.ToString().TrimEnd('/')
+                : "https://app.local";
 
             var qs = new List<string>();
             if (!string.IsNullOrWhiteSpace(_initialTheme)) qs.Add("theme=" + Uri.EscapeDataString(_initialTheme));
@@ -268,6 +286,9 @@ public partial class MainWindow : Window
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
+        if (!IsAllowedOrigin(e.Source))
+            return;
+
         string reqId = "";
         try
         {
@@ -324,13 +345,8 @@ public partial class MainWindow : Window
                 case "system.openFolder":
                 {
                     var path = hasParams && pEl.TryGetProperty("path", out var pathEl) ? pathEl.GetString() ?? "" : "";
-                    if (!string.IsNullOrWhiteSpace(path))
-                    {
-                        Directory.CreateDirectory(path);
-                        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
-                        SendResponse(reqId, true);
-                    }
-                    else SendResponse(reqId, false, null, "无效目录");
+                    var ok = OpenFolderSafe(path);
+                    SendResponse(reqId, ok, null, ok ? null : "无效或不允许创建的目录");
                     break;
                 }
 
@@ -388,8 +404,9 @@ public partial class MainWindow : Window
                         : new List<string>();
                     var silent = !hasParams || !pEl.TryGetProperty("silent", out var silEl) || silEl.GetBoolean();
                     var autoJunk = !hasParams || !pEl.TryGetProperty("autoScanJunk", out var ajEl) || ajEl.GetBoolean();
+                    var allowCritical = hasParams && pEl.TryGetProperty("allowCritical", out var acEl) && acEl.GetBoolean();
                     var res = await _engine.UninstallBatchAsync(ids, silent, autoJunk, allowReal: true,
-                        ev => PushEvent("progress", ev));
+                        ev => PushEvent("progress", ev), allowCritical: allowCritical);
                     SendResponse(reqId, true, res);
                     break;
                 }
@@ -445,9 +462,7 @@ public partial class MainWindow : Window
                     var filePath = hasParams && pEl.TryGetProperty("filePath", out var fpEl) ? fpEl.GetString() ?? "" : "";
                     var kind = hasParams && pEl.TryGetProperty("kind", out var kEl) ? kEl.GetString() ?? "" : "";
                     var apply = hasParams && pEl.TryGetProperty("apply", out var apEl) && apEl.GetBoolean();
-                    var res = await Task.Run(() => kind == "batch"
-                        ? RollbackTrashService.RestoreBatch(filePath, apply, allowReal: true)
-                        : RegBackupService.RestoreBackup(filePath, apply, allowReal: true));
+                    var res = await _engine.RestoreRecoveryAsync(filePath, kind, apply, allowReal: true);
                     SendResponse(reqId, true, res);
                     break;
                 }
@@ -463,19 +478,126 @@ public partial class MainWindow : Window
         }
     }
 
+    private static bool TryGetAllowedDevUri(out Uri? devUri)
+    {
+        devUri = null;
+        var dev = Environment.GetEnvironmentVariable("OU_DEV_URL");
+        if (string.IsNullOrWhiteSpace(dev) || !Uri.TryCreate(dev, UriKind.Absolute, out var parsed))
+            return false;
+
+        if (!parsed.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) &&
+            !parsed.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // Release 构建严格限制 OU_DEV_URL 仅允许本机回环地址，防止外部网页劫持 WebView2 特权消息桥
+#if !DEBUG
+        if (!parsed.IsLoopback)
+            return false;
+#endif
+        devUri = parsed;
+        return true;
+    }
+
+    private static bool IsAllowedOrigin(string? rawUri)
+    {
+        if (string.IsNullOrWhiteSpace(rawUri) || !Uri.TryCreate(rawUri, UriKind.Absolute, out var uri))
+            return false;
+
+        if (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) &&
+            uri.Host.Equals("app.local", StringComparison.OrdinalIgnoreCase) &&
+            uri.IsDefaultPort)
+            return true;
+
+        if (TryGetAllowedDevUri(out var devUri) && devUri != null)
+        {
+            return uri.Scheme.Equals(devUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
+                   uri.Host.Equals(devUri.Host, StringComparison.OrdinalIgnoreCase) &&
+                   uri.Port == devUri.Port;
+        }
+
+        return false;
+    }
+
+    private static bool OpenFolderSafe(string rawPath)
+    {
+        var p = SafetyGate.CanonicalizePath(rawPath);
+        if (string.IsNullOrEmpty(p) || p.StartsWith(@"\\", StringComparison.Ordinal))
+            return false;
+
+        // 仅允许自动创建 OpenUninstall 自身数据目录，严禁通过 WebView 消息在任意磁盘位置创建目录
+        var allowedAutoCreate = new[]
+        {
+            SafetyGate.CanonicalizePath(CorePaths.TrashRootDir),
+            SafetyGate.CanonicalizePath(CorePaths.BackupRootDir),
+            SafetyGate.SandboxDir
+        };
+
+        if (!Directory.Exists(p))
+        {
+            if (allowedAutoCreate.Any(a => !string.IsNullOrEmpty(a) && a.Equals(p, StringComparison.OrdinalIgnoreCase)))
+                Directory.CreateDirectory(p);
+            else
+                return false;
+        }
+
+        var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+        psi.ArgumentList.Add(p);
+        using var proc = Process.Start(psi);
+        return proc != null;
+    }
+
+    private static bool TrySelectFileInExplorer(string filePath)
+    {
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            return false;
+
+        var pidl = IntPtr.Zero;
+        try
+        {
+            pidl = ILCreateFromPathW(filePath);
+            if (pidl == IntPtr.Zero)
+                return false;
+
+            // Vista+ 官方约定：cidl == 0 且 apidl == NULL 时，SHOpenFolderAndSelectItems 自动打开父目录并选中该 PIDL 项，
+            // 完全绕过 explorer.exe /select, 按逗号切分参数的限制（支持逗号、空格与 Unicode 路径）
+            var hr = SHOpenFolderAndSelectItems(pidl, 0, IntPtr.Zero, 0);
+            return hr >= 0;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (pidl != IntPtr.Zero)
+                ILFree(pidl);
+        }
+    }
+
     private static bool RevealPath(string rawPath)
     {
         var p = SafetyGate.CanonicalizePath(rawPath);
-        if (string.IsNullOrEmpty(p)) return false;
+        if (string.IsNullOrEmpty(p) || p.StartsWith(@"\\", StringComparison.Ordinal))
+            return false;
+
         if (File.Exists(p))
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{p}\"") { UseShellExecute = true });
-            return true;
+            if (TrySelectFileInExplorer(p))
+                return true;
+
+            var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+            // 必须拆分两个参数：若把 "/select," + p 合并在一个含空格 ArgumentList 项中，.NET 会将整体加引号导致 explorer /select 失效
+            psi.ArgumentList.Add("/select,");
+            psi.ArgumentList.Add(p);
+            using var proc = Process.Start(psi);
+            return proc != null;
         }
         if (Directory.Exists(p))
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{p}\"") { UseShellExecute = true });
-            return true;
+            var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+            psi.ArgumentList.Add(p);
+            using var proc = Process.Start(psi);
+            return proc != null;
         }
         return false;
     }

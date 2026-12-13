@@ -97,7 +97,7 @@ namespace UninstallTools.Factory.InfoAdders
                         var len = fs.Length;
                         var headSize = (int)Math.Min(len, headLimit);
                         var buf = new byte[headSize];
-                        var read = fs.Read(buf, 0, headSize);
+                        var read = ReadFully(fs, buf, headSize);
                         if (read > 0 && buf.AsSpan(0, read).IndexOf(NullsoftSignature) >= 0)
                             return UninstallerType.Nsis;
 
@@ -106,7 +106,7 @@ namespace UninstallTools.Factory.InfoAdders
                             var tailSize = (int)Math.Min(len - headLimit, tailLimit);
                             fs.Seek(len - tailSize, SeekOrigin.Begin);
                             var tailBuf = new byte[tailSize];
-                            var tailRead = fs.Read(tailBuf, 0, tailSize);
+                            var tailRead = ReadFully(fs, tailBuf, tailSize);
                             if (tailRead > 0 && tailBuf.AsSpan(0, tailRead).IndexOf(NullsoftSignature) >= 0)
                                 return UninstallerType.Nsis;
                         }
@@ -126,6 +126,18 @@ namespace UninstallTools.Factory.InfoAdders
                 catch (SecurityException) { }
             }
             return UninstallerType.Unknown;
+        }
+
+        private static int ReadFully(FileStream fs, byte[] buf, int count)
+        {
+            var offset = 0;
+            while (offset < count)
+            {
+                var n = fs.Read(buf, offset, count - offset);
+                if (n <= 0) break;
+                offset += n;
+            }
+            return offset;
         }
     }
 }

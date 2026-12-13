@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArchiveRestore,
   CheckCircle2,
@@ -20,6 +20,7 @@ interface RecoveryViewProps {
   loading: boolean;
   status: SystemStatus | null;
   onRefresh: () => void;
+  onRestored?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -28,27 +29,34 @@ export function RecoveryView({
   loading,
   status,
   onRefresh,
+  onRestored,
   onToast,
 }: RecoveryViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const busyRef = useRef(false);
   const [lastResult, setLastResult] = useState<{ item: RecoveryItem; res: RestoreResult } | null>(null);
 
   const runRestore = async (item: RecoveryItem, apply: boolean) => {
+    if (busyRef.current || busyId !== null) return;
+    busyRef.current = true;
     setBusyId(item.id + (apply ? ":apply" : ":dry"));
     try {
       const res = await bridge.restoreRecovery(item.filePath, item.kind, apply);
       setLastResult({ item, res });
       if (apply && res.ok) {
         onToast(`已成功还原「${item.targetName}」（${res.restored} 项）`);
-        onRefresh();
+        if (onRestored) onRestored();
+        else onRefresh();
       } else if (!apply) {
-        onToast(`预演完成：${res.summary}`);
+        onToast(res.ok ? `预演完成：${res.summary}` : res.error || `预演发现问题：${res.summary}`);
       } else {
+        if (res.restored > 0 && onRestored) onRestored();
         onToast(res.error || "部分项目还原失败");
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err));
     } finally {
+      busyRef.current = false;
       setBusyId(null);
     }
   };
@@ -80,7 +88,11 @@ export function RecoveryView({
             {status?.trashDir && (
               <button
                 type="button"
-                onClick={() => bridge.openFolder(status.trashDir)}
+                onClick={() =>
+                  bridge
+                    .openFolder(status.trashDir)
+                    .catch((err) => onToast("打开回收站目录失败：" + (err instanceof Error ? err.message : String(err))))
+                }
                 className="h-8.5 px-3 rounded-xl border text-[12px] flex items-center gap-1.5 cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-control)",
@@ -95,7 +107,11 @@ export function RecoveryView({
             {status?.backupDir && (
               <button
                 type="button"
-                onClick={() => bridge.openFolder(status.backupDir)}
+                onClick={() =>
+                  bridge
+                    .openFolder(status.backupDir)
+                    .catch((err) => onToast("打开备份目录失败：" + (err instanceof Error ? err.message : String(err))))
+                }
                 className="h-8.5 px-3 rounded-xl border text-[12px] flex items-center gap-1.5 cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-control)",

@@ -12,6 +12,7 @@ using UninstallTools.Factory;
 using UninstallTools.Junk;
 using UninstallTools.Junk.Confidence;
 using UninstallTools.Junk.Containers;
+using UninstallTools.Startup.Normal;
 using UninstallTools.Startup.Service;
 using UninstallTools.Uninstaller;
 
@@ -24,20 +25,32 @@ public sealed class BcuEngineService
 {
     private readonly object _stateLock = new();
     private readonly SemaphoreSlim _mutationLock = new(1, 1);
+    private readonly SemaphoreSlim _scanLock = new(1, 1);
+    private readonly SemaphoreSlim _junkScanLock = new(1, 1);
     private readonly Dictionary<string, ApplicationUninstallerEntry> _appsById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IJunkResult> _junkById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JunkItemDto> _junkDtoById = new(StringComparer.Ordinal);
     private readonly IconCacheService _icons = new();
     private List<ApplicationUninstallerEntry> _allEntries = new();
-    private Task<List<ApplicationUninstallerEntry>>? _inflightScan;
+    private bool? _lastScanDrives;
     private Action<ProgressEventDto>? _activeProgressSink;
     private CancellationTokenSource? _activeUninstallCts;
 
-    private static readonly Regex MsiInstallToUninstallRegex = new(@"(^|\s)[/-][Ii](\s*\{)", RegexOptions.Compiled);
+    private static readonly Regex MsiInstallToUninstallRegex = new(@"(^|\s)[/-][Ii](\s*""?\s*\{)", RegexOptions.Compiled);
     private static readonly Regex MsiQuietFlagRegex = new(@"(^|\s)[/-](q[nbfr]?|quiet)(\s|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex InnoQuietFlagRegex = new(@"(^|\s)[/-](very)?silent(\s|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex NsisQuietFlagRegex = new(@"(^|\s)/S(\s|$)", RegexOptions.Compiled);
-    private static readonly Regex DangerousShellDeleteRegex = new(@"(^|\s)(del|erase|rd|rmdir)(\s|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex SquirrelQuietFlagRegex = new(@"(^|\s)-s(\s|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex DangerousShellDeleteRegex = new(@"(^|[\s""'&|(])(del|erase|rd|rmdir)([\s""'/&|]|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex CmdInvokesPowerShellRegex = new(@"(^|[\s""'&|(])(?:[^\s""'&|(]*[\\/])?(powershell|pwsh)(\.exe)?([\s""']|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex DangerousPowerShellDeleteRegex = new(@"(^|[\s""'&|;(\\])(remove-item|ri|rm|del|rd|rmdir|erase)([\s""';&|)-]|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex PowerShellEncodedCommandRegex = new(@"(^|[\s""'])[/\-\u2013\u2014\u2015](e|ec|en[a-z]*)(?=[\s:""']|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex DangerousPowerShellDotNetDeleteRegex = new(
+        @"\[\s*(system\.)?io\.(directory|file)\s*\]\s*::\s*[""']?delete[""']?\b|\b(system\.)?io\.(directory|file)info\b[\s\S]{0,256}?\.\s*[""']?delete[""']?\s*\(",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex SafeScoopArgsRegex = new(
+        @"^(?:\s*(?:-(?:NoProfile|NoLogo|NonInteractive|File|f)|-(?:ExecutionPolicy|Exec|Ex|Ep|WindowStyle|w)[\s:]+[A-Za-z]+))*\s*(?:""(?<script>[A-Za-z]:[\\/][^""$%]*?[\\/]scoop\.ps1)""|'(?<script>[A-Za-z]:[\\/][^'$%]*?[\\/]scoop\.ps1)'|(?<script>[A-Za-z]:[\\/][^\s""'$%]*?[\\/]scoop\.ps1))\s+uninstall(?:\s+(?:-g|--global|-p|--purge))*\s+(?:""[A-Za-z0-9_][A-Za-z0-9._\-/@+]*""|'[A-Za-z0-9_][A-Za-z0-9._\-/@+]*'|[A-Za-z0-9_][A-Za-z0-9._\-/@+]*)(?:\s+(?:-g|--global|-p|--purge))*\s*$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     public IconCacheService Icons => _icons;
 
@@ -60,7 +73,7 @@ public sealed class BcuEngineService
         UninstallToolsGlobalConfig.AutoDetectCustomProgramFiles = false;
         UninstallToolsGlobalConfig.FastStartupMode = true;
 
-        var cacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenUninstall");
+        var cacheDir = CorePaths.BaseDataDir;
         try { Directory.CreateDirectory(cacheDir); } catch { }
         UninstallToolsGlobalConfig.AppInfoCachePath = Path.Combine(cacheDir, "InfoCache.xml");
         UninstallToolsGlobalConfig.EnableAppInfoCache = true;
@@ -155,31 +168,50 @@ public sealed class BcuEngineService
         bool scanDrives = false,
         Action<ProgressEventDto>? onProgress = null)
     {
-        Task<List<ApplicationUninstallerEntry>> scanTask;
-        lock (_stateLock)
-        {
-            if (onProgress != null)
-                _activeProgressSink = onProgress;
+        List<ApplicationUninstallerEntry> entries;
 
-            var needScan = forceRefresh || _allEntries.Count == 0 || UninstallToolsGlobalConfig.ScanDrives != scanDrives;
-            if (!needScan)
+        // 快速命中路径：当前无并发扫描且缓存参数一致
+        List<ApplicationUninstallerEntry>? cached = null;
+        if (!forceRefresh && _scanLock.CurrentCount > 0)
+        {
+            lock (_stateLock)
             {
-                scanTask = Task.FromResult(_allEntries);
+                if (_allEntries.Count > 0 && _lastScanDrives == scanDrives)
+                    cached = _allEntries;
             }
-            else if (!forceRefresh && _inflightScan != null && !_inflightScan.IsCompleted && UninstallToolsGlobalConfig.ScanDrives == scanDrives)
+        }
+
+        if (cached != null)
+        {
+            entries = cached;
+        }
+        else
+        {
+            await _scanLock.WaitAsync().ConfigureAwait(false);
+            try
             {
-                scanTask = _inflightScan;
-            }
-            else
-            {
-                UninstallToolsGlobalConfig.ScanDrives = scanDrives;
-                _inflightScan = Task.Run(() =>
+                List<ApplicationUninstallerEntry>? recheck = null;
+                lock (_stateLock)
                 {
-                    try
+                    if (onProgress != null)
+                        _activeProgressSink = onProgress;
+
+                    if (!forceRefresh && _allEntries.Count > 0 && _lastScanDrives == scanDrives)
+                        recheck = _allEntries;
+                }
+
+                if (recheck != null)
+                {
+                    entries = recheck;
+                }
+                else
+                {
+                    entries = await Task.Run(() =>
                     {
+                        UninstallToolsGlobalConfig.ScanDrives = scanDrives;
                         var raw = ApplicationUninstallerFactory.GetUninstallerEntries(progress =>
                         {
-                            var sink = _activeProgressSink;
+                            var sink = onProgress ?? _activeProgressSink;
                             sink?.Invoke(new ProgressEventDto
                             {
                                 Channel = "scanApps",
@@ -194,6 +226,7 @@ public sealed class BcuEngineService
                         lock (_stateLock)
                         {
                             _allEntries = list;
+                            _lastScanDrives = scanDrives;
                             _appsById.Clear();
                             foreach (var e in _allEntries)
                             {
@@ -201,21 +234,17 @@ public sealed class BcuEngineService
                                 _appsById[id] = e;
                             }
                         }
+                        if (forceRefresh)
+                            _icons.Clear();
                         return list;
-                    }
-                    finally
-                    {
-                        lock (_stateLock)
-                        {
-                            _inflightScan = null;
-                        }
-                    }
-                });
-                scanTask = _inflightScan;
+                    }).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _scanLock.Release();
             }
         }
-
-        var entries = await scanTask.ConfigureAwait(false);
 
         var result = new List<AppItemDto>(entries.Count);
         foreach (var e in entries)
@@ -244,7 +273,8 @@ public sealed class BcuEngineService
         bool silent,
         bool autoScanJunk,
         bool allowReal,
-        Action<ProgressEventDto>? onProgress = null)
+        Action<ProgressEventDto>? onProgress = null,
+        bool allowCritical = false)
     {
         if (!await _mutationLock.WaitAsync(0).ConfigureAwait(false))
         {
@@ -265,6 +295,7 @@ public sealed class BcuEngineService
             return await Task.Run(() =>
             {
                 var targets = new List<(string Id, ApplicationUninstallerEntry Entry)>();
+                var missingIds = new List<string>();
                 List<ApplicationUninstallerEntry> snapshotBefore;
                 lock (_stateLock)
                 {
@@ -273,11 +304,24 @@ public sealed class BcuEngineService
                     {
                         if (_appsById.TryGetValue(id, out var entry))
                             targets.Add((id, entry));
+                        else
+                            missingIds.Add(id);
                     }
                 }
 
                 var results = new List<UninstallAppResultDto>();
-                var succeededEntries = new List<ApplicationUninstallerEntry>();
+                foreach (var mid in missingIds)
+                {
+                    results.Add(new UninstallAppResultDto
+                    {
+                        AppId = mid,
+                        AppName = mid,
+                        Ok = false,
+                        Error = "目标程序已不在当前已装列表中（缓存可能已刷新），请重新选择"
+                    });
+                }
+
+                var candidateSucceeded = new List<(int ResultIndex, ApplicationUninstallerEntry Entry)>();
                 var total = targets.Count;
 
                 for (var i = 0; i < targets.Count; i++)
@@ -305,7 +349,24 @@ public sealed class BcuEngineService
                         Total = total
                     });
 
-                    // 1. 安全闸门校验
+                    // 1. 后端高危硬件驱动/受保护系统组件闸门（防止 CLI / RPC 绕过前端确认静默批删驱动或系统组件）
+                    var (riskLevel, riskReason) = ClassifyAppRisk(entry);
+                    var isCritical = entry.IsProtected || riskLevel == "critical";
+                    if (isCritical && !allowCritical)
+                    {
+                        results.Add(new UninstallAppResultDto
+                        {
+                            AppId = id,
+                            AppName = entry.DisplayName,
+                            Ok = false,
+                            Error = "高危/系统受保护组件拒绝自动卸载：" + (string.IsNullOrEmpty(riskReason) ? "系统受保护组件，请显式确认风险" : riskReason)
+                        });
+                        continue;
+                    }
+                    // 对高危硬件驱动/系统受保护组件强制关闭静默模式，必须走官方交互式卸载向导
+                    var effectiveSilent = isCritical ? false : silent;
+
+                    // 2. 安全闸门校验
                     if (!string.IsNullOrWhiteSpace(entry.RegistryPath))
                     {
                         var verdict = SafetyGate.CheckRegistryKey(entry.RegistryPath, allowReal);
@@ -333,7 +394,7 @@ public sealed class BcuEngineService
                         continue;
                     }
 
-                    // 2. 卸载前全类型无损备份注册表（同秒防重名）
+                    // 3. 卸载前全类型无损备份注册表（同秒防重名 + 异常隔离）
                     var backupPath = "";
                     if (!string.IsNullOrWhiteSpace(entry.RegistryPath) && RegBackupService.KeyExists(entry.RegistryPath))
                     {
@@ -355,7 +416,16 @@ public sealed class BcuEngineService
                         while (File.Exists(backupPath))
                             backupPath = Path.Combine(bakDir, $"{baseName}_{seq++}.regbak.json");
 
-                        var (bakOk, _, _) = RegBackupService.BackupKey(entry.RegistryPath, backupPath, entry.DisplayName);
+                        bool bakOk;
+                        try
+                        {
+                            (bakOk, _, _) = RegBackupService.BackupKey(entry.RegistryPath, backupPath, entry.DisplayName);
+                        }
+                        catch
+                        {
+                            bakOk = false;
+                        }
+
                         if (!bakOk)
                         {
                             results.Add(new UninstallAppResultDto
@@ -369,7 +439,7 @@ public sealed class BcuEngineService
                         }
                     }
 
-                    // 3. 执行卸载器
+                    // 4. 执行卸载器
                     onProgress?.Invoke(new ProgressEventDto
                     {
                         Channel = "uninstall",
@@ -380,10 +450,11 @@ public sealed class BcuEngineService
                         Total = total
                     });
 
-                    var appResult = ExecuteSingleUninstaller(id, entry, silent, allowReal, backupPath, snapshotBefore, cts.Token);
+                    var appResult = ExecuteSingleUninstaller(id, entry, effectiveSilent, allowReal, backupPath, snapshotBefore, cts.Token);
+                    var resIdx = results.Count;
                     results.Add(appResult);
                     if (appResult.Ok)
-                        succeededEntries.Add(entry);
+                        candidateSucceeded.Add((resIdx, entry));
 
                     onProgress?.Invoke(new ProgressEventDto
                     {
@@ -391,28 +462,56 @@ public sealed class BcuEngineService
                         Stage = appResult.Ok ? "itemDone" : "itemFailed",
                         AppId = id,
                         Message = appResult.Ok
-                            ? $"[{i + 1}/{total}] {entry.DisplayName} 已卸载完成"
+                            ? $"[{i + 1}/{total}] {entry.DisplayName} 卸载进程已结束"
                             : $"[{i + 1}/{total}] {entry.DisplayName} 卸载失败：{appResult.Error}",
                         Current = i + 1,
                         Total = total
                     });
                 }
 
-                // 4. 卸载结束后刷新内存缓存并自动扫描深度残留（仅针对确认已卸载的程序）
+                // 5. 卸载结束后刷新内存缓存并二次核验目标是否真的已卸载（防向导点取消却返回 0 导致误扫活动程序！）
                 var detectedJunk = new List<JunkItemDto>();
-                if (succeededEntries.Count > 0)
+                if (candidateSucceeded.Count > 0)
                 {
                     onProgress?.Invoke(new ProgressEventDto
                     {
                         Channel = "uninstall",
                         Stage = "refreshing",
-                        Message = "正在刷新已装列表…",
+                        Message = "正在刷新已装列表并核验卸载状态…",
                         Current = total,
                         Total = total
                     });
-                    ListAppsAsync(forceRefresh: true, includeSystem: false, scanDrives: UninstallToolsGlobalConfig.ScanDrives).GetAwaiter().GetResult();
+                    var curScanDrives = _lastScanDrives ?? UninstallToolsGlobalConfig.ScanDrives;
+                    ListAppsAsync(forceRefresh: true, includeSystem: false, scanDrives: curScanDrives).GetAwaiter().GetResult();
 
-                    if (autoScanJunk)
+                    var verifiedRemoved = new List<ApplicationUninstallerEntry>();
+                    foreach (var (resIdx, entry) in candidateSucceeded)
+                    {
+                        var stillExists = IsEntryStillInstalledAfterRefresh(entry);
+                        if (!stillExists)
+                        {
+                            verifiedRemoved.Add(entry);
+                        }
+                        else if (results[resIdx].ExitCode == 3010)
+                        {
+                            // MSI 3010 需要重启后彻底完成：保持卸载成功提示，但暂不自动清扫其活动残留
+                            results[resIdx] = results[resIdx] with
+                            {
+                                Error = "卸载已安排（需重启系统生效），已暂缓自动残留清扫"
+                            };
+                        }
+                        else
+                        {
+                            // 卸载器返回 0 但程序仍在（常见于交互向导点击取消）：绝不视作已卸载！
+                            results[resIdx] = results[resIdx] with
+                            {
+                                Ok = false,
+                                Error = "卸载程序已退出，但检测到该应用仍处于已安装状态（可能已取消或需重启）"
+                            };
+                        }
+                    }
+
+                    if (autoScanJunk && verifiedRemoved.Count > 0)
                     {
                         onProgress?.Invoke(new ProgressEventDto
                         {
@@ -422,13 +521,13 @@ public sealed class BcuEngineService
                             Current = total,
                             Total = total
                         });
-                        detectedJunk = ScanJunkInternal(succeededEntries, targetWasJustUninstalled: true, onProgress);
+                        detectedJunk = ScanJunkInternal(verifiedRemoved, targetWasJustUninstalled: true, relatedLiveApps: null, onProgress);
                     }
                 }
 
                 return new UninstallBatchResultDto
                 {
-                    Ok = results.All(r => r.Ok),
+                    Ok = results.Count > 0 && results.All(r => r.Ok),
                     Results = results,
                     DetectedJunk = detectedJunk
                 };
@@ -437,6 +536,85 @@ public sealed class BcuEngineService
         finally
         {
             _activeUninstallCts = null;
+            _mutationLock.Release();
+        }
+    }
+
+    private bool IsEntryStillInstalledAfterRefresh(ApplicationUninstallerEntry entry)
+    {
+        if (!string.IsNullOrWhiteSpace(entry.RegistryPath) && RegBackupService.KeyExists(entry.RegistryPath))
+            return true;
+
+        var id = ComputeEntryId(entry);
+        lock (_stateLock)
+        {
+            return _appsById.ContainsKey(id);
+        }
+    }
+
+    public async Task<RestoreResultDto> RestoreRecoveryAsync(string filePath, string kind, bool apply, bool allowReal = true)
+    {
+        if (!await _mutationLock.WaitAsync(0).ConfigureAwait(false))
+        {
+            return new RestoreResultDto
+            {
+                Ok = false,
+                DryRun = !apply,
+                Error = "当前已有卸载、清理或还原任务正在执行，请等待其完成后重试"
+            };
+        }
+
+        try
+        {
+            return await Task.Run(() =>
+            {
+                var canon = SafetyGate.CanonicalizePath(filePath);
+                if (string.IsNullOrEmpty(canon) || SafetyGate.IsReparsePoint(canon))
+                    return new RestoreResultDto { Ok = false, DryRun = !apply, Error = "无效或非法的恢复文件路径" };
+
+                if (!SafetyGate.TryResolveFinalPath(canon, out var finalPath) || string.IsNullOrEmpty(finalPath))
+                    return new RestoreResultDto { Ok = false, DryRun = !apply, Error = "安全拦截：恢复文件路径包含无法解析的重解析点/符号链接" };
+
+                if (string.Equals(kind, "batch", StringComparison.OrdinalIgnoreCase))
+                {
+                    var trashRoot = SafetyGate.CanonicalizePath(CorePaths.TrashRootDir);
+                    if (!SafetyGate.TryResolveFinalPath(trashRoot, out var trashRootReal) ||
+                        !SafetyGate.PathHasPrefix(canon, trashRoot) ||
+                        !SafetyGate.PathHasPrefix(finalPath, trashRootReal) ||
+                        !Path.GetFileName(canon).Equals("manifest.json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return new RestoreResultDto { Ok = false, DryRun = !apply, Error = "安全拦截：批次清单文件必须位于 OpenUninstall 回收站目录内" };
+                    }
+
+                    var res = RollbackTrashService.RestoreBatch(canon, apply, allowReal);
+                    if (apply && res.Restored > 0)
+                    {
+                        lock (_stateLock) { _lastScanDrives = null; }
+                    }
+                    return res;
+                }
+                else
+                {
+                    var bakRoot = SafetyGate.CanonicalizePath(CorePaths.BackupRootDir);
+                    if (!SafetyGate.TryResolveFinalPath(bakRoot, out var bakRootReal) ||
+                        !SafetyGate.PathHasPrefix(canon, bakRoot) ||
+                        !SafetyGate.PathHasPrefix(finalPath, bakRootReal) ||
+                        !canon.EndsWith(".regbak.json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return new RestoreResultDto { Ok = false, DryRun = !apply, Error = "安全拦截：注册表备份文件必须位于 OpenUninstall 备份目录内" };
+                    }
+
+                    var res = RegBackupService.RestoreBackup(canon, apply, allowReal);
+                    if (apply && res.Restored > 0)
+                    {
+                        lock (_stateLock) { _lastScanDrives = null; }
+                    }
+                    return res;
+                }
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
             _mutationLock.Release();
         }
     }
@@ -457,38 +635,82 @@ public sealed class BcuEngineService
                 }
             }
             // 目标可能仍处于已安装状态：targetWasJustUninstalled = false，严禁误标活动安装目录或活动注册表键
-            return ScanJunkInternal(targets, targetWasJustUninstalled: false, onProgress);
+            return ScanJunkInternal(targets, targetWasJustUninstalled: false, relatedLiveApps: null, onProgress);
         });
     }
 
-    public Task<List<JunkItemDto>> ScanJunkByNameAsync(
+    public async Task<List<JunkItemDto>> ScanJunkByNameAsync(
         string appName,
         string publisher = "",
         string installLocation = "",
         Action<ProgressEventDto>? onProgress = null)
     {
-        return Task.Run(() =>
-        {
-            if (string.IsNullOrWhiteSpace(appName))
-                return new List<JunkItemDto>();
+        if (string.IsNullOrWhiteSpace(appName))
+            return new List<JunkItemDto>();
 
-            ApplicationUninstallerEntry? existing;
+        // 确保内存中的已装程序列表已加载（防止 CLI 直接调用 oucli clean/residue 时 _allEntries 为空误删活动程序！）
+        bool empty;
+        lock (_stateLock) { empty = _allEntries.Count == 0; }
+        if (empty)
+            await ListAppsAsync(forceRefresh: false, includeSystem: false, scanDrives: false).ConfigureAwait(false);
+
+        return await Task.Run(() =>
+        {
+            var query = appName.Trim();
+            ApplicationUninstallerEntry? exact;
+            List<ApplicationUninstallerEntry> relatedLive;
             lock (_stateLock)
             {
-                existing = _allEntries.FirstOrDefault(e =>
-                    e.DisplayName.Equals(appName.Trim(), StringComparison.OrdinalIgnoreCase));
+                exact = _allEntries.FirstOrDefault(e =>
+                    e.DisplayName.Equals(query, StringComparison.OrdinalIgnoreCase));
+
+                relatedLive = query.Length >= 2
+                    ? _allEntries.Where(e =>
+                    {
+                        if (string.IsNullOrWhiteSpace(e.DisplayName))
+                            return false;
+                        if (e.DisplayName.Equals(query, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                        if (!string.IsNullOrWhiteSpace(e.DisplayNameTrimmed) &&
+                            e.DisplayNameTrimmed.Equals(query, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                        if (query.Length >= 3)
+                        {
+                            if (e.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase))
+                                return true;
+                            if (e.DisplayName.Length >= 4 && query.Contains(e.DisplayName, StringComparison.OrdinalIgnoreCase))
+                                return true;
+                        }
+                        else
+                        {
+                            // 短名称（如 "QQ" / "Go"）：前缀词边界匹配（如 "QQ 9.9"、"QQ-"）防误伤无关软件
+                            if (e.DisplayName.StartsWith(query + " ", StringComparison.OrdinalIgnoreCase) ||
+                                e.DisplayName.StartsWith(query + "-", StringComparison.OrdinalIgnoreCase) ||
+                                e.DisplayName.StartsWith(query + "_", StringComparison.OrdinalIgnoreCase))
+                                return true;
+                        }
+                        return false;
+                    }).ToList()
+                    : new List<ApplicationUninstallerEntry>();
             }
 
-            var target = existing ?? new ApplicationUninstallerEntry
+            if (exact != null)
             {
-                DisplayName = appName.Trim(),
+                return ScanJunkInternal(new[] { exact }, targetWasJustUninstalled: false, relatedLiveApps: relatedLive, onProgress);
+            }
+
+            var target = new ApplicationUninstallerEntry
+            {
+                DisplayName = query,
                 Publisher = publisher.Trim(),
                 InstallLocation = installLocation.Trim(),
                 IsRegistered = false
             };
 
-            return ScanJunkInternal(new[] { target }, targetWasJustUninstalled: existing == null, onProgress);
-        });
+            // 若本机仍有名称包含该关键词的已安装软件（例如输入 "Adobe" 但装有 Adobe Photoshop），视为仍存在相关已装软件以保护其活动数据！
+            var hasLiveMatch = relatedLive.Count > 0;
+            return ScanJunkInternal(new[] { target }, targetWasJustUninstalled: !hasLiveMatch, relatedLiveApps: relatedLive, onProgress);
+        }).ConfigureAwait(false);
     }
 
     public async Task<CleanJunkResultDto> CleanJunkAsync(
@@ -510,10 +732,11 @@ public sealed class BcuEngineService
         {
             return await Task.Run(() =>
             {
+                var distinctIds = junkIds.Distinct(StringComparer.Ordinal).ToList();
                 var rawSelected = new List<(string Id, JunkItemDto Dto, IJunkResult? Raw)>();
                 lock (_stateLock)
                 {
-                    foreach (var id in junkIds.Distinct(StringComparer.Ordinal))
+                    foreach (var id in distinctIds)
                     {
                         if (_junkDtoById.TryGetValue(id, out var dto))
                         {
@@ -523,10 +746,20 @@ public sealed class BcuEngineService
                     }
                 }
 
-                if (rawSelected.Count == 0)
+                if (distinctIds.Count == 0)
                     return new CleanJunkResultDto { Ok = true };
 
-                // 去重嵌套路径与嵌套注册表子键：若父目录/父键已选中，则自动裁剪子项避免重复报错或还原冲突
+                if (rawSelected.Count == 0)
+                {
+                    return new CleanJunkResultDto
+                    {
+                        Ok = false,
+                        Failed = distinctIds.Count,
+                        Errors = new List<string> { "所选残留列表已过期或已被清理，请重新扫描后再执行清理" }
+                    };
+                }
+
+                // 去重嵌套路径与嵌套注册表子键，同时去除重复规范路径
                 var selected = PruneNestedSelections(rawSelected);
 
                 var trashDir = RollbackTrashService.CreateBatchDir(string.IsNullOrWhiteSpace(targetName) ? "junk-cleanup" : targetName);
@@ -541,10 +774,18 @@ public sealed class BcuEngineService
                 int deleted = 0, failed = 0, blocked = 0;
                 long freedKb = 0;
                 var errors = new List<string>();
+                var cleanedIds = new List<string>();
+
+                var staleCount = distinctIds.Count - rawSelected.Count;
+                if (staleCount > 0)
+                {
+                    failed += staleCount;
+                    errors.Add($"有 {staleCount} 项残留已过期或重复提交，已跳过");
+                }
 
                 for (var i = 0; i < selected.Count; i++)
                 {
-                    var (_, dto, raw) = selected[i];
+                    var (selId, dto, raw, coveredChildIds) = selected[i];
                     onProgress?.Invoke(new ProgressEventDto
                     {
                         Channel = "cleanJunk",
@@ -576,7 +817,7 @@ public sealed class BcuEngineService
                                 continue;
                             }
 
-                            var movedAll = RollbackTrashService.MovePathToTrash(dto.Path, trashDir, i + 1, out var saved, out var isDir);
+                            var movedAll = RollbackTrashService.MovePathToTrash(dto.Path, trashDir, i + 1, out var saved, out var isDir, allowReal);
                             // 若跨盘复制已完整落盘，即使原目录部分文件被占用，也务必记录入 manifest.json 确保可回滚
                             if (!string.IsNullOrEmpty(saved) && (Directory.Exists(saved) || File.Exists(saved)))
                             {
@@ -591,6 +832,8 @@ public sealed class BcuEngineService
                             if (movedAll)
                             {
                                 deleted++;
+                                cleanedIds.Add(selId);
+                                cleanedIds.AddRange(coveredChildIds);
                                 if (dto.SizeKb > 0) freedKb += dto.SizeKb;
                             }
                             else
@@ -614,20 +857,32 @@ public sealed class BcuEngineService
 
                             var bakFile = Path.Combine(trashDir, $"reg-{i + 1}.regbak.json");
                             var (bakOk, _, _) = RegBackupService.BackupKey(dto.Path, bakFile, dto.AppName);
-                            if (bakOk && RegBackupService.DeleteKeyTree(dto.Path, allowReal))
+                            if (!bakOk)
+                            {
+                                try { if (File.Exists(bakFile)) File.Delete(bakFile); } catch { }
+                                failed++;
+                                errors.Add($"备份注册表键失败（Fail-Closed，未执行删除）：{dto.Path}");
+                                continue;
+                            }
+
+                            // 只要备份落盘就纳入 manifest，防止 DeleteKeyTree 部分删掉子键后因权限失败导致备份被清理！
+                            manifest.Items.Add(new RollbackTrashService.ManifestEntry
+                            {
+                                Kind = "regKey",
+                                OriginalPath = SafetyGate.NormalizeRegKey(dto.Path),
+                                SavedPath = bakFile
+                            });
+
+                            if (RegBackupService.DeleteKeyTree(dto.Path, allowReal))
                             {
                                 deleted++;
-                                manifest.Items.Add(new RollbackTrashService.ManifestEntry
-                                {
-                                    Kind = "regKey",
-                                    OriginalPath = SafetyGate.NormalizeRegKey(dto.Path),
-                                    SavedPath = bakFile
-                                });
+                                cleanedIds.Add(selId);
+                                cleanedIds.AddRange(coveredChildIds);
                             }
                             else
                             {
                                 failed++;
-                                errors.Add($"备份或删除注册表键失败：{dto.Path}");
+                                errors.Add($"删除注册表键失败或部分受限（已完整备份至回滚清单）：{dto.Path}");
                             }
                         }
                         else if (dto.Kind == "regValue")
@@ -641,12 +896,26 @@ public sealed class BcuEngineService
                                 continue;
                             }
 
-                            var snap = RegBackupService.CaptureSingleValue(dto.Path, dto.ValueName);
+                            if (!RegBackupService.TryCaptureSingleValue(dto.Path, dto.ValueName, out var exists, out var snap))
+                            {
+                                failed++;
+                                errors.Add($"备份注册表值失败（无权限或不支持类型，已中止删除）：{dto.Path} => {dto.ValueName}");
+                                continue;
+                            }
+                            if (!exists || snap == null)
+                            {
+                                failed++;
+                                errors.Add($"注册表值已不存在，已跳过：{dto.Path} => {dto.ValueName}");
+                                continue;
+                            }
+
                             using var key = RegBackupService.OpenKey(dto.Path, writable: true);
                             if (key != null)
                             {
                                 key.DeleteValue(dto.ValueName, throwOnMissingValue: false);
                                 deleted++;
+                                cleanedIds.Add(selId);
+                                cleanedIds.AddRange(coveredChildIds);
                                 manifest.Items.Add(new RollbackTrashService.ManifestEntry
                                 {
                                     Kind = "regValue",
@@ -661,26 +930,98 @@ public sealed class BcuEngineService
                                 errors.Add($"无法打开注册表键删除值：{dto.Path}");
                             }
                         }
-                        else if (dto.Kind == "startup" && raw != null)
+                        else if (dto.Kind == "startup" && raw is StartupJunkNode sjn)
                         {
                             // 防蓝屏红线：严禁通过 WMI 删除 Windows 服务 (HKLM\SYSTEM\CurrentControlSet\Services)
-                            if (raw is StartupJunkNode sjn && sjn.Entry is ServiceEntry)
+                            if (sjn.Entry is ServiceEntry)
                             {
                                 blocked++;
                                 failed++;
                                 errors.Add($"防蓝屏安全拦截：禁止删除系统/驱动服务 {dto.Path}");
                                 continue;
                             }
-                            if (!allowReal)
+
+                            // 仅允许通过 SafetyGate + 统一 manifest.json 可回滚清理标准 StartupEntry（Run/RunOnce 值或启动目录 .lnk）
+                            if (sjn.Entry is StartupEntry se && !se.Disabled)
+                            {
+                                if (se.IsRegKey)
+                                {
+                                    var rv = SafetyGate.CheckRegistryValue(se.ParentLongName, se.EntryLongName, allowReal);
+                                    if (!rv.Allowed)
+                                    {
+                                        blocked++;
+                                        failed++;
+                                        errors.Add($"安全闸门拦截启动项 {se.ParentLongName} => {se.EntryLongName}：{rv.Reason}");
+                                        continue;
+                                    }
+
+                                    if (!RegBackupService.TryCaptureSingleValue(se.ParentLongName, se.EntryLongName, out var exists, out var snap) || !exists || snap == null)
+                                    {
+                                        failed++;
+                                        errors.Add($"无法备份启动项注册表值，已中止删除：{dto.Path}");
+                                        continue;
+                                    }
+
+                                    using var key = RegBackupService.OpenKey(se.ParentLongName, writable: true);
+                                    if (key != null)
+                                    {
+                                        key.DeleteValue(se.EntryLongName, throwOnMissingValue: false);
+                                        deleted++;
+                                        cleanedIds.Add(selId);
+                                        manifest.Items.Add(new RollbackTrashService.ManifestEntry
+                                        {
+                                            Kind = "regValue",
+                                            OriginalPath = SafetyGate.NormalizeRegKey(se.ParentLongName),
+                                            ValueName = se.EntryLongName,
+                                            SavedRegValue = snap
+                                        });
+                                    }
+                                    else
+                                    {
+                                        failed++;
+                                        errors.Add($"无法写入启动项注册表键：{se.ParentLongName}");
+                                    }
+                                }
+                                else
+                                {
+                                    var pv = SafetyGate.CheckPath(se.FullLongName, allowReal);
+                                    if (!pv.Allowed)
+                                    {
+                                        blocked++;
+                                        failed++;
+                                        errors.Add($"安全闸门拦截启动快捷方式 {se.FullLongName}：{pv.Reason}");
+                                        continue;
+                                    }
+
+                                    var moved = RollbackTrashService.MovePathToTrash(se.FullLongName, trashDir, i + 1, out var saved, out var isDir, allowReal);
+                                    if (!string.IsNullOrEmpty(saved) && (File.Exists(saved) || Directory.Exists(saved)))
+                                    {
+                                        manifest.Items.Add(new RollbackTrashService.ManifestEntry
+                                        {
+                                            Kind = isDir ? "dir" : "file",
+                                            OriginalPath = SafetyGate.CanonicalizePath(se.FullLongName),
+                                            SavedPath = saved
+                                        });
+                                    }
+
+                                    if (moved)
+                                    {
+                                        deleted++;
+                                        cleanedIds.Add(selId);
+                                    }
+                                    else
+                                    {
+                                        failed++;
+                                        errors.Add($"移动启动快捷方式失败：{se.FullLongName}");
+                                    }
+                                }
+                            }
+                            else
                             {
                                 blocked++;
                                 failed++;
-                                errors.Add($"未开启真实模式：{dto.Path}");
-                                continue;
+                                errors.Add($"计划任务/浏览器扩展/已禁用启动项暂不支持自动回滚，已拦截：{dto.Path}");
                             }
-                            raw.Backup(trashDir);
-                            raw.Delete();
-                            deleted++;
                         }
                         else
                         {
@@ -694,6 +1035,19 @@ public sealed class BcuEngineService
                     {
                         failed++;
                         errors.Add($"{dto.Path}：{ex.Message}");
+                    }
+                }
+
+                // 清理已成功移除的条目缓存，防止前端重复提交二次删除
+                if (cleanedIds.Count > 0)
+                {
+                    lock (_stateLock)
+                    {
+                        foreach (var cid in cleanedIds)
+                        {
+                            _junkById.Remove(cid);
+                            _junkDtoById.Remove(cid);
+                        }
                     }
                 }
 
@@ -727,6 +1081,7 @@ public sealed class BcuEngineService
                     FreedKb = freedKb,
                     TrashDir = trashDir,
                     ManifestPath = manifestPath,
+                    CleanedIds = cleanedIds,
                     Errors = errors
                 };
             }).ConfigureAwait(false);
@@ -737,43 +1092,472 @@ public sealed class BcuEngineService
         }
     }
 
-    private static List<(string Id, JunkItemDto Dto, IJunkResult? Raw)> PruneNestedSelections(
+    internal static List<(string Id, JunkItemDto Dto, IJunkResult? Raw, List<string> CoveredChildIds)> PruneNestedSelections(
         List<(string Id, JunkItemDto Dto, IJunkResult? Raw)> items)
     {
-        var selectedDirs = items
-            .Where(x => x.Dto.Kind == "dir" && x.Dto.SafetyAllowed)
-            .Select(x => SafetyGate.CanonicalizePath(x.Dto.Path))
-            .Where(p => !string.IsNullOrEmpty(p))
+        // 按路径由短到长排序，保证父目录/父键先被保留，子项精准挂载到对应父项的 CoveredChildIds
+        var dirParents = new List<(string Canon, List<string> Covered)>();
+        var regParents = new List<(string Norm, List<string> Covered)>();
+        var seenKeyToCovered = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
+        var ordered = items
+            .OrderBy(x => x.Dto.Kind switch
+            {
+                "dir" => 0,
+                "regKey" => 1,
+                _ => 2
+            })
+            .ThenBy(x => x.Dto.Kind switch
+            {
+                "dir" or "file" => SafetyGate.CanonicalizePath(x.Dto.Path).Length,
+                "regKey" or "regValue" => SafetyGate.NormalizeRegKey(x.Dto.Path).Length,
+                _ => x.Dto.Path.Length
+            })
+            .ThenBy(x => x.Dto.SafetyAllowed ? 1 : 0)
             .ToList();
 
-        var selectedRegKeys = items
-            .Where(x => x.Dto.Kind == "regKey" && x.Dto.SafetyAllowed)
-            .Select(x => SafetyGate.NormalizeRegKey(x.Dto.Path))
-            .Where(k => !string.IsNullOrEmpty(k))
-            .ToList();
-
-        var pruned = new List<(string Id, JunkItemDto Dto, IJunkResult? Raw)>(items.Count);
-        foreach (var item in items)
+        var pruned = new List<(string Id, JunkItemDto Dto, IJunkResult? Raw, List<string> CoveredChildIds)>(items.Count);
+        foreach (var item in ordered)
         {
             if (item.Dto.Kind is "dir" or "file")
             {
                 var canon = SafetyGate.CanonicalizePath(item.Dto.Path);
-                var coveredByParent = selectedDirs.Any(d =>
-                    !d.Equals(canon, StringComparison.OrdinalIgnoreCase) &&
-                    SafetyGate.PathHasPrefix(canon, d));
-                if (coveredByParent) continue;
+                if (string.IsNullOrEmpty(canon))
+                {
+                    pruned.Add((item.Id, item.Dto, item.Raw, new List<string>()));
+                    continue;
+                }
+                var parent = dirParents.FirstOrDefault(d =>
+                    !d.Canon.Equals(canon, StringComparison.OrdinalIgnoreCase) &&
+                    SafetyGate.PathHasPrefix(canon, d.Canon));
+                if (parent.Covered != null)
+                {
+                    parent.Covered.Add(item.Id);
+                    continue;
+                }
+                var dk = $"{item.Dto.Kind}|{canon}";
+                if (seenKeyToCovered.TryGetValue(dk, out var dupList))
+                {
+                    dupList.Add(item.Id);
+                    continue;
+                }
+                var covered = new List<string>();
+                seenKeyToCovered[dk] = covered;
+                if (item.Dto.Kind == "dir" && item.Dto.SafetyAllowed)
+                    dirParents.Add((canon, covered));
+                pruned.Add((item.Id, item.Dto, item.Raw, covered));
             }
             else if (item.Dto.Kind is "regKey" or "regValue")
             {
                 var norm = SafetyGate.NormalizeRegKey(item.Dto.Path);
-                var coveredByParent = selectedRegKeys.Any(k =>
-                    (item.Dto.Kind == "regValue" && SafetyGate.PathHasPrefix(norm, k)) ||
-                    (item.Dto.Kind == "regKey" && !k.Equals(norm, StringComparison.OrdinalIgnoreCase) && SafetyGate.PathHasPrefix(norm, k)));
-                if (coveredByParent) continue;
+                if (string.IsNullOrEmpty(norm))
+                {
+                    pruned.Add((item.Id, item.Dto, item.Raw, new List<string>()));
+                    continue;
+                }
+                var parent = regParents.FirstOrDefault(k =>
+                    (item.Dto.Kind == "regValue" && SafetyGate.PathHasPrefix(norm, k.Norm)) ||
+                    (item.Dto.Kind == "regKey" && !k.Norm.Equals(norm, StringComparison.OrdinalIgnoreCase) && SafetyGate.PathHasPrefix(norm, k.Norm)));
+                if (parent.Covered != null)
+                {
+                    parent.Covered.Add(item.Id);
+                    continue;
+                }
+                var dk = item.Dto.Kind == "regValue" ? $"regValue|{norm}|{item.Dto.ValueName}" : $"regKey|{norm}";
+                if (seenKeyToCovered.TryGetValue(dk, out var dupList))
+                {
+                    dupList.Add(item.Id);
+                    continue;
+                }
+                var covered = new List<string>();
+                seenKeyToCovered[dk] = covered;
+                if (item.Dto.Kind == "regKey" && item.Dto.SafetyAllowed)
+                    regParents.Add((norm, covered));
+                pruned.Add((item.Id, item.Dto, item.Raw, covered));
             }
-            pruned.Add(item);
+            else
+            {
+                pruned.Add((item.Id, item.Dto, item.Raw, new List<string>()));
+            }
         }
         return pruned;
+    }
+
+    private static readonly string[] KnownExecutableExtensions =
+    {
+        ".exe", ".msi", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".msc"
+    };
+
+    private static readonly string[] KnownBareShellCommands =
+    {
+        "msiexec", "cmd", "powershell", "pwsh", "rundll32", "sdbinst", "wscript", "cscript"
+    };
+
+    private static readonly HashSet<string> PrimaryUninstallExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".msi", ".bat", ".cmd"
+    };
+
+    private static bool ContainsCliDashFlag(string segment)
+    {
+        for (var i = 0; i < segment.Length - 2; i++)
+        {
+            if (char.IsWhiteSpace(segment[i]) && segment[i + 1] == '-' && !char.IsWhiteSpace(segment[i + 2]))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsLikelyMidPathCandidate(
+        (string Exe, string Args, string Ext) cand,
+        List<(string Exe, string Args, string Ext)> rootedCandidates)
+    {
+        if (string.IsNullOrEmpty(cand.Args))
+            return false;
+
+        // 若当前候选本身已属于主卸载可执行扩展名（.exe/.msi/.bat/.cmd），则不应将其后继相对路径参数（如 wrapper.exe run scripts\clean.bat）误并入可执行路径
+        if (PrimaryUninstallExtensions.Contains(cand.Ext))
+            return false;
+
+        foreach (var longer in rootedCandidates)
+        {
+            if (longer.Exe.Length <= cand.Exe.Length)
+                continue;
+            if (!PrimaryUninstallExtensions.Contains(longer.Ext))
+                continue;
+            if (!longer.Exe.StartsWith(cand.Exe, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var between = longer.Exe[cand.Exe.Length..].TrimStart();
+            if (string.IsNullOrEmpty(between))
+                continue;
+
+            // 后继片段若为开关参数（/flag、-flag）、引号参数或新的绝对盘符路径，则不是当前路径的中间目录段；
+            // 注意允许目录名中常见的分隔短横线（如 "Example.com - Client\uninstall.exe"）
+            var c0 = between[0];
+            if (c0 is '/' or '"' or '\'' or '\\')
+                continue;
+            if (c0 == '-' && (between.Length < 2 || !char.IsWhiteSpace(between[1])))
+                continue;
+            if (between.Length >= 2 && char.IsAsciiLetter(between[0]) && between[1] == ':')
+                continue;
+
+            var firstSlash = between.IndexOf('\\');
+            if (firstSlash < 0)
+                continue;
+
+            var beforeSlash = between[..firstSlash];
+            if (beforeSlash.IndexOfAny(new[] { '/', '=', ':', '"', '\'' }) >= 0 ||
+                ContainsCliDashFlag(beforeSlash))
+                continue;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 健壮拆分 Windows 卸载命令行：支持引号路径、环境变量展开、含空格/逗号/多点号的未加引号路径（优先真实磁盘存在校验）。
+    /// </summary>
+    public static bool ParseUninstallCommand(string? rawCommand, out string exe, out string args)
+    {
+        exe = "";
+        args = "";
+        if (string.IsNullOrWhiteSpace(rawCommand))
+            return false;
+
+        var expanded = Environment.ExpandEnvironmentVariables(rawCommand.Trim()).Trim();
+        if (string.IsNullOrWhiteSpace(expanded))
+            return false;
+
+        // 1. 显式引号包裹的可执行文件
+        if (expanded[0] == '"')
+        {
+            var endQuote = expanded.IndexOf('"', 1);
+            if (endQuote > 1)
+            {
+                exe = expanded[1..endQuote].Trim();
+                args = expanded[(endQuote + 1)..].Trim();
+                return !string.IsNullOrEmpty(exe);
+            }
+            return false;
+        }
+
+        // 2. 扫描未加引号的常见可执行扩展名边界（优先匹配磁盘上真实存在的最长路径，修复含逗号/点号+空格目录名拆分失败）
+        var candidates = new List<(string Exe, string Args, string Ext)>();
+        foreach (var ext in KnownExecutableExtensions)
+        {
+            var searchFrom = 0;
+            while (searchFrom < expanded.Length)
+            {
+                var idx = expanded.IndexOf(ext, searchFrom, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) break;
+                var end = idx + ext.Length;
+                if (end == expanded.Length || char.IsWhiteSpace(expanded[end]) ||
+                    (expanded[end] == '/' && !expanded.StartsWith(@"\\", StringComparison.Ordinal) && File.Exists(expanded[..end].Trim())))
+                {
+                    var candExe = expanded[..end].Trim();
+                    var candArgs = end < expanded.Length ? expanded[end..].Trim() : "";
+                    candidates.Add((candExe, candArgs, ext));
+                }
+                searchFrom = end;
+            }
+        }
+
+        if (candidates.Count > 0)
+        {
+            // 先找磁盘真实存在的最长匹配
+            var existing = candidates
+                .Where(c => !c.Exe.StartsWith(@"\\", StringComparison.Ordinal) && File.Exists(c.Exe))
+                .OrderByDescending(c => c.Exe.Length)
+                .FirstOrDefault();
+            if (!string.IsNullOrEmpty(existing.Exe))
+            {
+                exe = existing.Exe;
+                args = existing.Args;
+                return true;
+            }
+
+            // 次优：若是驱动器根路径（如 C:\Program Files\Example.com Client\uninstall.exe /S），
+            // 排除后继片段仍属目录中间段的误命中（例如目录名含 .com 且后续存在更长的 .exe/.msi/.bat/.cmd）
+            var rootedCandidates = candidates
+                .Where(c => c.Exe.Length >= 3 && char.IsAsciiLetter(c.Exe[0]) && c.Exe[1] == ':' && c.Exe[2] == '\\')
+                .OrderBy(c => c.Exe.Length)
+                .ToList();
+            if (rootedCandidates.Count > 0)
+            {
+                var preferred = rootedCandidates.FirstOrDefault(c => !IsLikelyMidPathCandidate(c, rootedCandidates));
+                var chosen = !string.IsNullOrEmpty(preferred.Exe) ? preferred : rootedCandidates[0];
+                exe = chosen.Exe;
+                args = chosen.Args;
+                return true;
+            }
+        }
+
+        // 3. 裸系统命令（无路径前缀，兼容带或不带 .exe，如 msiexec /X{GUID}、msiexec.exe /I{GUID}、cmd /c ...、powershell.exe ...）
+        var firstSpace = expanded.IndexOf(' ');
+        var head = firstSpace < 0 ? expanded : expanded[..firstSpace];
+        var headBase = head.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? head[..^4] : head;
+        if (KnownBareShellCommands.Contains(headBase, StringComparer.OrdinalIgnoreCase))
+        {
+            exe = head;
+            args = firstSpace < 0 ? "" : expanded[(firstSpace + 1)..].Trim();
+            return true;
+        }
+
+        // 4. 回退至 BCU 解析器
+        try
+        {
+            var parsed = ProcessTools.SeparateArgsFromCommand(expanded);
+            exe = (parsed.FileName ?? "").Trim();
+            args = (parsed.Arguments ?? "").Trim();
+            return !string.IsNullOrEmpty(exe);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool HasScoopInjectionMetachars(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return false;
+
+        foreach (var ch in text)
+        {
+            if ((ch < 0x20 && ch != '\t') ||
+                ch is ';' or '|' or '&' or '`' or '#' or '>' or '<' or '\u0085' or '\u2028' or '\u2029')
+                return true;
+        }
+
+        if (text.Contains("$(", StringComparison.Ordinal) ||
+            text.Contains("${", StringComparison.Ordinal) ||
+            text.Contains("@(", StringComparison.Ordinal))
+            return true;
+
+        return PowerShellEncodedCommandRegex.IsMatch(text);
+    }
+
+    private static bool IsSafeScoopUninstallArgs(string? args)
+    {
+        if (string.IsNullOrWhiteSpace(args))
+            return false;
+
+        if (HasScoopInjectionMetachars(args))
+            return false;
+
+        var m = SafeScoopArgsRegex.Match(args);
+        if (!m.Success)
+            return false;
+
+        var scriptPath = m.Groups["script"].Value;
+        if (string.IsNullOrWhiteSpace(scriptPath) || scriptPath.Contains("..", StringComparison.Ordinal))
+            return false;
+
+        var normScript = scriptPath.Replace('/', '\\');
+        if (!normScript.EndsWith(@"\scoop.ps1", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // 必须位于本机 Scoop 目录树（\scoop\...\scoop.ps1）或标准 shims/bin 子目录，防止任意 Downloads\scoop.ps1 或 UNC 远程脚本伪装
+        var hasScoopSegment = normScript.Contains(@"\scoop\", StringComparison.OrdinalIgnoreCase);
+        var isShimOrBin = normScript.EndsWith(@"\shims\scoop.ps1", StringComparison.OrdinalIgnoreCase) ||
+                          normScript.EndsWith(@"\bin\scoop.ps1", StringComparison.OrdinalIgnoreCase);
+        return hasScoopSegment || isShimOrBin;
+    }
+
+    private static bool IsPowerShellExecutable(string exe)
+    {
+        var fileName = Path.GetFileName((exe ?? "").Trim().Trim('"'));
+        return fileName.Equals("powershell.exe", StringComparison.OrdinalIgnoreCase) ||
+               fileName.Equals("powershell", StringComparison.OrdinalIgnoreCase) ||
+               fileName.Equals("pwsh.exe", StringComparison.OrdinalIgnoreCase) ||
+               fileName.Equals("pwsh", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSafeScoopCommandLine(string? rawCommand)
+    {
+        if (string.IsNullOrWhiteSpace(rawCommand))
+            return false;
+        if (!ParseUninstallCommand(rawCommand, out var exe, out var args))
+            return false;
+        return IsPowerShellExecutable(exe) && IsSafeScoopUninstallArgs(args);
+    }
+
+    internal static bool IsScoopUninstallEntry(ApplicationUninstallerEntry entry)
+    {
+        if (entry == null)
+            return false;
+
+        // 传统 Win32 注册表卸载项绝不可借 Scoop 原生辅助白名单绕过安全检查与 Job Object
+        if (!string.IsNullOrWhiteSpace(entry.RegistryPath))
+            return false;
+
+        var loc = (entry.InstallLocation ?? "").Trim().Replace('/', '\\').TrimEnd('\\');
+        var isScoopOrigin =
+            loc.Contains(@"\scoop\apps\", StringComparison.OrdinalIgnoreCase) ||
+            loc.EndsWith(@"\scoop", StringComparison.OrdinalIgnoreCase) ||
+            (entry.RatingId ?? "").StartsWith("Scoop", StringComparison.OrdinalIgnoreCase);
+        if (!isScoopOrigin)
+            return false;
+
+        if (!IsSafeScoopCommandLine(entry.UninstallString))
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(entry.QuietUninstallString) &&
+            !IsSafeScoopCommandLine(entry.QuietUninstallString))
+            return false;
+
+        return true;
+    }
+
+    private static bool IsDangerousPowerShellArgs(string args)
+    {
+        // 仅放行严格校验通过的正规 Scoop 包管理器脚本 (scoop.ps1 uninstall <pkg>)，拒绝任何注入字符与编码命令
+        if (IsSafeScoopUninstallArgs(args))
+            return false;
+
+        if (PowerShellEncodedCommandRegex.IsMatch(args))
+            return true;
+
+        var mentionsScoop = args.Contains("scoop.ps1", StringComparison.OrdinalIgnoreCase) ||
+                            (args.Contains("scoop", StringComparison.OrdinalIgnoreCase) &&
+                             args.Contains("uninstall", StringComparison.OrdinalIgnoreCase));
+        if (mentionsScoop && HasScoopInjectionMetachars(args))
+            return true;
+
+        var deobfuscated = args.Contains('`') ? args.Replace("`", "", StringComparison.Ordinal) : args;
+        return DangerousPowerShellDeleteRegex.IsMatch(args) ||
+               DangerousPowerShellDeleteRegex.IsMatch(deobfuscated) ||
+               DangerousPowerShellDotNetDeleteRegex.IsMatch(args) ||
+               DangerousPowerShellDotNetDeleteRegex.IsMatch(deobfuscated);
+    }
+
+    public static bool IsDangerousShellDelete(string exe, string args)
+    {
+        if (string.IsNullOrWhiteSpace(exe) || string.IsNullOrWhiteSpace(args))
+            return false;
+        var fileName = Path.GetFileName(exe.Trim().Trim('"'));
+        var isCmd = fileName.Equals("cmd.exe", StringComparison.OrdinalIgnoreCase) ||
+                    fileName.Equals("cmd", StringComparison.OrdinalIgnoreCase);
+        if (isCmd)
+        {
+            var cmdDeobf = args.Contains('^') ? args.Replace("^", "", StringComparison.Ordinal) : args;
+            if (DangerousShellDeleteRegex.IsMatch(args) || DangerousShellDeleteRegex.IsMatch(cmdDeobf))
+                return true;
+
+            // 拦截通过 cmd /c 嵌套调用 powershell/pwsh 执行编码命令或强制删除的绕过手法
+            var psMatch = CmdInvokesPowerShellRegex.Match(cmdDeobf);
+            if (psMatch.Success)
+            {
+                var nestedArgs = cmdDeobf[(psMatch.Index + psMatch.Length)..].Trim();
+                if (!string.IsNullOrEmpty(nestedArgs) && IsDangerousPowerShellArgs(nestedArgs))
+                    return true;
+            }
+            return false;
+        }
+
+        if (IsPowerShellExecutable(exe))
+            return IsDangerousPowerShellArgs(args);
+
+        return false;
+    }
+
+    public static string BuildUninstallArguments(string exe, string args, UninstallerType kind, bool silent)
+    {
+        var result = (args ?? "").Trim();
+        var fileName = Path.GetFileName((exe ?? "").Trim().Trim('"'));
+        var isRealMsiExec = fileName.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) ||
+                            fileName.Equals("msiexec", StringComparison.OrdinalIgnoreCase);
+
+        if (isRealMsiExec)
+        {
+            // 确保 /I{GUID} 或 /I "{GUID}" 转为 /X，且不重复追加 /q* 参数
+            result = MsiInstallToUninstallRegex.Replace(result, "$1/X$2");
+            if (silent && !MsiQuietFlagRegex.IsMatch(result))
+                result = (result + " /qn /norestart").Trim();
+            return result;
+        }
+
+        if (kind == UninstallerType.Msiexec)
+        {
+            // WiX Burn 引导包（如 Package Cache\{GUID}\vcredist.exe /uninstall）仅认 /quiet，不认 /qn！
+            if (silent && !MsiQuietFlagRegex.IsMatch(result))
+                result = (result + " /quiet /norestart").Trim();
+            return result;
+        }
+
+        if (!silent)
+            return result;
+
+        if (kind == UninstallerType.Nsis && !NsisQuietFlagRegex.IsMatch(result))
+        {
+            // NSIS 规定 _?= 必须位于命令行最末尾，因此 /S 必须插在 _?= 之前！
+            var nsisDirIdx = result.IndexOf("_?=", StringComparison.OrdinalIgnoreCase);
+            if (nsisDirIdx >= 0)
+            {
+                var before = result[..nsisDirIdx].TrimEnd();
+                var after = result[nsisDirIdx..];
+                result = string.IsNullOrEmpty(before) ? $"/S {after}" : $"{before} /S {after}";
+            }
+            else
+            {
+                result = (result + " /S").Trim();
+            }
+        }
+        else if (kind == UninstallerType.InnoSetup && !InnoQuietFlagRegex.IsMatch(result))
+        {
+            result = (result + " /VERYSILENT /SUPPRESSMSGBOXES /NORESTART").Trim();
+        }
+        else if (fileName.Equals("update.exe", StringComparison.OrdinalIgnoreCase) &&
+                 result.Contains("--uninstall", StringComparison.OrdinalIgnoreCase) &&
+                 !SquirrelQuietFlagRegex.IsMatch(result))
+        {
+            result = (result + " -s").Trim();
+        }
+
+        return result;
     }
 
     private UninstallAppResultDto ExecuteSingleUninstaller(
@@ -793,23 +1577,35 @@ public sealed class BcuEngineService
                 return ExecuteSafeSimpleDelete(appId, entry, allowReal, backupPath, allSnapshot);
             }
 
-            // 2. Store / Steam / Oculus / Chocolatey / PowerShell 使用 BCUninstaller 原生辅助器
-            if (entry.UninstallerKind is UninstallerType.StoreApp or UninstallerType.Steam or UninstallerType.Oculus or UninstallerType.Chocolatey or UninstallerType.PowerShell)
+            // 2. Store / Steam / Oculus / Chocolatey / 正规 Scoop 使用 BCUninstaller 原生辅助器
+            // 注意：非 Scoop 的任意 Win32 PowerShell 卸载命令不得绕过危险 Shell 检测与 Job Object！
+            var useBcuNativeHelper =
+                entry.UninstallerKind is UninstallerType.StoreApp or UninstallerType.Steam or UninstallerType.Oculus or UninstallerType.Chocolatey ||
+                (entry.UninstallerKind == UninstallerType.PowerShell && IsScoopUninstallEntry(entry));
+            if (useBcuNativeHelper)
             {
                 using var proc = entry.RunUninstaller(silentIfAvailable: silent, simulate: false);
-                if (proc != null)
+                if (proc == null)
                 {
-                    var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(30);
-                    while (DateTime.UtcNow < deadline)
+                    return new UninstallAppResultDto
                     {
-                        if (ct.IsCancellationRequested)
-                            return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, BackupPath = backupPath, Error = "用户已跳过等待（卸载器可能仍在后台运行）" };
-                        if (proc.WaitForExit(150))
-                            return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = proc.ExitCode == 0, ExitCode = proc.ExitCode, BackupPath = backupPath, Error = proc.ExitCode == 0 ? "" : $"卸载器返回退出码 {proc.ExitCode}" };
-                    }
-                    return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, TimedOut = true, BackupPath = backupPath, Error = "卸载等待超时（30分钟）" };
+                        AppId = appId,
+                        AppName = entry.DisplayName,
+                        Ok = false,
+                        BackupPath = backupPath,
+                        Error = "卸载辅助进程未返回有效句柄，无法确认卸载完成（已中止后续残留清理）"
+                    };
                 }
-                return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = true, ExitCode = 0, BackupPath = backupPath };
+
+                var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(30);
+                while (DateTime.UtcNow < deadline)
+                {
+                    if (ct.IsCancellationRequested)
+                        return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, BackupPath = backupPath, Error = "用户已跳过等待（卸载器可能仍在后台运行）" };
+                    if (proc.WaitForExit(150))
+                        return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = proc.ExitCode == 0, ExitCode = proc.ExitCode, BackupPath = backupPath, Error = proc.ExitCode == 0 ? "" : $"卸载器返回退出码 {proc.ExitCode}" };
+                }
+                return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, TimedOut = true, BackupPath = backupPath, Error = "卸载等待超时（30分钟）" };
             }
 
             // 3. 传统桌面卸载器（MSI / WiX Burn / Inno / NSIS / Squirrel / 未知）
@@ -829,47 +1625,34 @@ public sealed class BcuEngineService
                 };
             }
 
-            var parsed = ProcessTools.SeparateArgsFromCommand(cmdRaw);
-            var exe = parsed.FileName ?? "";
-            var args = parsed.Arguments ?? "";
+            if (!ParseUninstallCommand(cmdRaw, out var exe, out var args))
+            {
+                return new UninstallAppResultDto
+                {
+                    AppId = appId,
+                    AppName = entry.DisplayName,
+                    Ok = false,
+                    BackupPath = backupPath,
+                    Error = "无法安全解析卸载命令行"
+                };
+            }
 
-            // 防护：拦截任何伪装成 cmd.exe /C del 或 rmdir 的无保护粉碎命令
-            if (exe.EndsWith("cmd.exe", StringComparison.OrdinalIgnoreCase) && DangerousShellDeleteRegex.IsMatch(args))
+            // 防护：拦截任何伪装成 cmd / cmd.exe + del/erase/rd/rmdir 的无保护粉碎命令
+            if (IsDangerousShellDelete(exe, args))
             {
                 return ExecuteSafeSimpleDelete(appId, entry, allowReal, backupPath, allSnapshot);
             }
 
-            var isRealMsiExec = exe.EndsWith("msiexec.exe", StringComparison.OrdinalIgnoreCase) ||
-                                exe.Equals("msiexec", StringComparison.OrdinalIgnoreCase);
-
-            if (isRealMsiExec)
-            {
-                // 确保 /I{GUID} 转为 /X{GUID}，且不重复追加 /q* 参数
-                args = MsiInstallToUninstallRegex.Replace(args, "$1/X$2");
-                if (silent && !MsiQuietFlagRegex.IsMatch(args))
-                    args = (args + " /qn /norestart").Trim();
-            }
-            else if (entry.UninstallerKind == UninstallerType.Msiexec)
-            {
-                // WiX Burn 引导包（如 Package Cache\{GUID}\vcredist.exe /uninstall）仅认 /quiet，不认 /qn！
-                if (silent && !MsiQuietFlagRegex.IsMatch(args))
-                    args = (args + " /quiet /norestart").Trim();
-            }
-            else if (silent)
-            {
-                if (entry.UninstallerKind == UninstallerType.Nsis && !NsisQuietFlagRegex.IsMatch(args))
-                    args = (args + " /S").Trim();
-                else if (entry.UninstallerKind == UninstallerType.InnoSetup && !InnoQuietFlagRegex.IsMatch(args))
-                    args = (args + " /VERYSILENT /SUPPRESSMSGBOXES /NORESTART").Trim();
-                else if (exe.EndsWith("update.exe", StringComparison.OrdinalIgnoreCase) &&
-                         args.Contains("--uninstall", StringComparison.OrdinalIgnoreCase) &&
-                         !args.Contains("-s", StringComparison.OrdinalIgnoreCase))
-                    args = (args + " -s").Trim();
-            }
+            args = BuildUninstallArguments(exe, args, entry.UninstallerKind, silent);
 
             var run = JobProcessRunner.RunAndWaitTree(exe, args, TimeSpan.FromMinutes(30), allowElevation: true, cancellationToken: ct);
             if (!run.Launched)
-                return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, BackupPath = backupPath, Error = $"卸载程序启动失败（Win32 错误 {run.LastWin32Error}）" };
+            {
+                var launchErr = run.Cancelled && run.LastWin32Error == 1223
+                    ? "用户取消了 UAC 管理员提权请求"
+                    : $"卸载程序启动失败（Win32 错误 {run.LastWin32Error}）";
+                return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, BackupPath = backupPath, Error = launchErr };
+            }
             if (run.Cancelled)
                 return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, BackupPath = backupPath, Error = "已停止等待卸载器（若卸载窗口仍在运行请手动完成）" };
             if (run.TimedOut)
@@ -877,6 +1660,13 @@ public sealed class BcuEngineService
 
             // MSI / Burn 3010 = 卸载成功但需要重启
             var success = run.ExitCode == 0 || (entry.UninstallerKind == UninstallerType.Msiexec && run.ExitCode == 3010);
+            var isHklm = !string.IsNullOrWhiteSpace(entry.RegistryPath) &&
+                         entry.RegistryPath.StartsWith("HKEY_LOCAL_MACHINE", StringComparison.OrdinalIgnoreCase);
+            var exitErr = success
+                ? ""
+                : (!IsElevated() && isHklm
+                    ? $"卸载程序退出码 {run.ExitCode}（该应用为系统级安装，建议以管理员身份运行 OpenUninstall 后重试）"
+                    : $"卸载程序退出码 {run.ExitCode}");
             return new UninstallAppResultDto
             {
                 AppId = appId,
@@ -884,7 +1674,7 @@ public sealed class BcuEngineService
                 Ok = success,
                 ExitCode = run.ExitCode,
                 BackupPath = backupPath,
-                Error = success ? "" : $"卸载程序退出码 {run.ExitCode}"
+                Error = exitErr
             };
         }
         catch (Exception ex)
@@ -950,6 +1740,33 @@ public sealed class BcuEngineService
             };
         }
 
+        // 提权前置检查：若存在注册表卸载键且当前权限无法写删该键（常见于非提权态卸载 HKLM 应用），先中止以防半截卸载！
+        if (!string.IsNullOrWhiteSpace(entry.RegistryPath) && RegBackupService.KeyExists(entry.RegistryPath))
+        {
+            var canWriteReg = false;
+            try
+            {
+                using var testReg = RegBackupService.OpenKey(entry.RegistryPath, writable: true);
+                canWriteReg = testReg != null;
+            }
+            catch
+            {
+                canWriteReg = false;
+            }
+
+            if (!canWriteReg)
+            {
+                return new UninstallAppResultDto
+                {
+                    AppId = appId,
+                    AppName = entry.DisplayName,
+                    Ok = false,
+                    BackupPath = backupPath,
+                    Error = "权限不足，无法清理系统级注册表卸载项，已中止目录删除（请以管理员身份运行 OpenUninstall）"
+                };
+            }
+        }
+
         var trashDir = RollbackTrashService.CreateBatchDir(entry.DisplayName);
         var manifestPath = Path.Combine(trashDir, "manifest.json");
         var manifest = new RollbackTrashService.TrashManifest
@@ -959,7 +1776,7 @@ public sealed class BcuEngineService
             TrashDir = trashDir
         };
 
-        var ok = RollbackTrashService.MovePathToTrash(canon, trashDir, 1, out var saved, out var isDir);
+        var ok = RollbackTrashService.MovePathToTrash(canon, trashDir, 1, out var saved, out var isDir, allowReal);
         if (!string.IsNullOrEmpty(saved))
         {
             manifest.Items.Add(new RollbackTrashService.ManifestEntry
@@ -973,11 +1790,17 @@ public sealed class BcuEngineService
         else
         {
             RollbackTrashService.RemoveDirectorySafe(trashDir);
+            manifestPath = "";
         }
 
+        var regErr = "";
         if (ok && !string.IsNullOrWhiteSpace(entry.RegistryPath) && RegBackupService.KeyExists(entry.RegistryPath))
         {
-            RegBackupService.DeleteKeyTree(entry.RegistryPath, allowReal);
+            if (!RegBackupService.DeleteKeyTree(entry.RegistryPath, allowReal))
+            {
+                ok = false;
+                regErr = "目录已移入回收站，但删除注册表卸载键失败（可能需要管理员权限）";
+            }
         }
 
         return new UninstallAppResultDto
@@ -987,7 +1810,9 @@ public sealed class BcuEngineService
             Ok = ok,
             ExitCode = ok ? 0 : 1,
             BackupPath = string.IsNullOrEmpty(backupPath) ? manifestPath : backupPath,
-            Error = ok ? "" : "部分文件被占用无法移入回收站（已生成回滚清单）"
+            Error = ok ? "" : (!string.IsNullOrEmpty(regErr)
+                ? regErr
+                : (string.IsNullOrEmpty(manifestPath) ? "目录被占用或无权限，未修改原目录" : "部分文件被占用无法移入回收站（已生成回滚清单）"))
         };
     }
 
@@ -1044,6 +1869,7 @@ public sealed class BcuEngineService
     private List<JunkItemDto> ScanJunkInternal(
         IEnumerable<ApplicationUninstallerEntry> targets,
         bool targetWasJustUninstalled,
+        IReadOnlyList<ApplicationUninstallerEntry>? relatedLiveApps,
         Action<ProgressEventDto>? onProgress)
     {
         var targetList = targets.ToList();
@@ -1056,51 +1882,78 @@ public sealed class BcuEngineService
             allSnapshot = _allEntries.ToList();
         }
         if (allSnapshot.Count == 0)
-            allSnapshot = ApplicationUninstallerFactory.GetUninstallerEntries(_ => { }).ToList();
+        {
+            ListAppsAsync(forceRefresh: false, includeSystem: false, scanDrives: false).GetAwaiter().GetResult();
+            lock (_stateLock)
+            {
+                allSnapshot = _allEntries.ToList();
+            }
+        }
 
+        var installedById = new HashSet<string>(allSnapshot.Select(ComputeEntryId), StringComparer.Ordinal);
         var otherInstalledRoots = CollectOtherInstalledRoots(allSnapshot, targetList);
 
-        // 识别哪些目标程序当前仍然处于已安装状态（防止点击“仅深度扫残留”时误删活动程序目录或注册表卸载键！）
+        // 识别哪些目标程序当前仍然处于已安装状态（覆盖 Win32 注册表程序以及 Store/Steam/Scoop/Oculus/便携程序！）
         var liveInstallDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var liveRegKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var anyTargetStillInstalled = false;
+
+        void RegisterLiveApp(ApplicationUninstallerEntry app)
+        {
+            anyTargetStillInstalled = true;
+            var loc = SafetyGate.CanonicalizePath(app.InstallLocation);
+            if (!string.IsNullOrEmpty(loc))
+                liveInstallDirs.Add(loc);
+
+            var uloc = SafetyGate.CanonicalizePath(app.UninstallerLocation);
+            if (!string.IsNullOrEmpty(uloc) && SafetyGate.CheckPath(uloc, allowReal: true).Allowed)
+                liveInstallDirs.Add(uloc);
+
+            var reg = SafetyGate.NormalizeRegKey(app.RegistryPath);
+            if (!string.IsNullOrEmpty(reg))
+                liveRegKeys.Add(reg);
+        }
+
         if (!targetWasJustUninstalled)
         {
             foreach (var t in targetList)
             {
-                var stillRegistered = t.IsRegistered &&
-                    (string.IsNullOrWhiteSpace(t.RegistryPath) || RegBackupService.KeyExists(t.RegistryPath));
-                if (!stillRegistered) continue;
-
-                var loc = SafetyGate.CanonicalizePath(t.InstallLocation);
-                if (!string.IsNullOrEmpty(loc))
-                    liveInstallDirs.Add(loc);
-
-                var reg = SafetyGate.NormalizeRegKey(t.RegistryPath);
-                if (!string.IsNullOrEmpty(reg))
-                    liveRegKeys.Add(reg);
+                var inSnapshot = installedById.Contains(ComputeEntryId(t));
+                var regAlive = !string.IsNullOrWhiteSpace(t.RegistryPath) && RegBackupService.KeyExists(t.RegistryPath);
+                var dirAlive = !t.IsRegistered && !string.IsNullOrWhiteSpace(t.InstallLocation) && Directory.Exists(t.InstallLocation);
+                var stillInstalled = inSnapshot || regAlive || dirAlive || (t.IsRegistered && string.IsNullOrWhiteSpace(t.RegistryPath));
+                if (!stillInstalled) continue;
+                RegisterLiveApp(t);
             }
         }
 
-        var bcuResults = JunkManager.FindJunk(targetList, allSnapshot, progress =>
+        if (relatedLiveApps != null)
         {
-            onProgress?.Invoke(new ProgressEventDto
+            foreach (var live in relatedLiveApps)
+                RegisterLiveApp(live);
+        }
+
+        _junkScanLock.Wait();
+        try
+        {
+            var bcuResults = JunkManager.FindJunk(targetList, allSnapshot, progress =>
             {
-                Channel = "scanJunk",
-                Stage = "scanning",
-                Message = $"深度扫描：{progress.Message} {progress.Inner?.Message}".Trim(),
-                Current = progress.CurrentCount,
-                Total = Math.Max(1, progress.TotalCount)
-            });
-        }).ToList();
+                onProgress?.Invoke(new ProgressEventDto
+                {
+                    Channel = "scanJunk",
+                    Stage = "scanning",
+                    Message = $"深度扫描：{progress.Message} {progress.Inner?.Message}".Trim(),
+                    Current = progress.CurrentCount,
+                    Total = Math.Max(1, progress.TotalCount)
+                });
+            }).ToList();
 
-        var dtos = new List<JunkItemDto>();
-        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var dtos = new List<JunkItemDto>();
+            var newJunkById = new Dictionary<string, IJunkResult>(StringComparer.Ordinal);
+            var newJunkDtoById = new Dictionary<string, JunkItemDto>(StringComparer.Ordinal);
+            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        lock (_stateLock)
-        {
-            _junkById.Clear();
-            _junkDtoById.Clear();
-
+            // 在 _stateLock 外完成所有磁盘与注册表安全核验（避免扫描期间阻塞 UI 图标/列表查询）
             // 1. 仅当目标确实已被卸载（或注册表卸载项已不存在）且不与其他程序共享时，才将残余 InstallLocation 纳入高置信残留
             foreach (var t in targetList)
             {
@@ -1108,7 +1961,8 @@ public sealed class BcuEngineService
                 if (string.IsNullOrEmpty(canon) || !Directory.Exists(canon))
                     continue;
 
-                var isStillInstalled = !targetWasJustUninstalled && liveInstallDirs.Contains(canon);
+                var isStillInstalled = !targetWasJustUninstalled &&
+                    (anyTargetStillInstalled || liveInstallDirs.Any(live => SafetyGate.PathHasPrefix(canon, live) || SafetyGate.PathHasPrefix(live, canon)));
                 if (isStillInstalled)
                     continue; // 绝不将尚未卸载的活动安装目录当作残留！
 
@@ -1139,7 +1993,7 @@ public sealed class BcuEngineService
                             SafetyReason = $"与其他已装程序（{conflictApp}）共享目录",
                             DefaultChecked = false
                         };
-                        _junkDtoById[jid] = blockedDto;
+                        newJunkDtoById[jid] = blockedDto;
                         dtos.Add(blockedDto);
                     }
                     continue;
@@ -1166,7 +2020,7 @@ public sealed class BcuEngineService
                         SafetyReason = v.Reason,
                         DefaultChecked = true
                     };
-                    _junkDtoById[jid] = dto;
+                    newJunkDtoById[jid] = dto;
                     dtos.Add(dto);
                 }
             }
@@ -1181,57 +2035,154 @@ public sealed class BcuEngineService
 
             foreach (var r in bcuResults)
             {
-                var dto = MapJunkDto(r, otherInstalledRoots, otherPublishers, liveInstallDirs, liveRegKeys, out var dedupeKey);
+                var dto = MapJunkDto(r, otherInstalledRoots, otherPublishers, liveInstallDirs, liveRegKeys, anyTargetStillInstalled, out var dedupeKey);
                 if (dto == null || !seenPaths.Add(dedupeKey))
                     continue;
-                _junkById[dto.Id] = r;
-                _junkDtoById[dto.Id] = dto;
+                newJunkById[dto.Id] = r;
+                newJunkDtoById[dto.Id] = dto;
                 dtos.Add(dto);
             }
+
+            // 原子替换内存残留缓存
+            lock (_stateLock)
+            {
+                _junkById.Clear();
+                _junkDtoById.Clear();
+                foreach (var kv in newJunkById) _junkById[kv.Key] = kv.Value;
+                foreach (var kv in newJunkDtoById) _junkDtoById[kv.Key] = kv.Value;
+            }
+
+            dtos.Sort((a, b) =>
+            {
+                var safeCmp = b.SafetyAllowed.CompareTo(a.SafetyAllowed);
+                if (safeCmp != 0) return safeCmp;
+                var cmp = b.ConfidenceScore.CompareTo(a.ConfidenceScore);
+                return cmp != 0 ? cmp : b.SizeKb.CompareTo(a.SizeKb);
+            });
+
+            onProgress?.Invoke(new ProgressEventDto
+            {
+                Channel = "scanJunk",
+                Stage = "done",
+                Message = $"残留扫描完成，共发现 {dtos.Count} 项",
+                Current = dtos.Count,
+                Total = dtos.Count
+            });
+
+            return dtos;
+        }
+        finally
+        {
+            _junkScanLock.Release();
+        }
+    }
+
+    private static bool ComTargetFileExists(string? rawSpec)
+    {
+        if (string.IsNullOrWhiteSpace(rawSpec))
+            return false;
+
+        var expanded = Environment.ExpandEnvironmentVariables(rawSpec.Trim()).Trim('"').Trim();
+        if (string.IsNullOrWhiteSpace(expanded))
+            return false;
+
+        // 裸系统 DLL/EXE 名称（如 mscoree.dll / ole32.dll / shell32.dll）需检查 System32 与 SysWOW64
+        if (!expanded.Contains('\\') && !expanded.Contains('/'))
+        {
+            var sys32 = Path.Combine(Environment.SystemDirectory, expanded);
+            if (File.Exists(sys32)) return true;
+            var sysWow = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), expanded);
+            if (File.Exists(sysWow)) return true;
+            return false;
         }
 
-        dtos.Sort((a, b) =>
-        {
-            var safeCmp = b.SafetyAllowed.CompareTo(a.SafetyAllowed);
-            if (safeCmp != 0) return safeCmp;
-            var cmp = b.ConfidenceScore.CompareTo(a.ConfidenceScore);
-            return cmp != 0 ? cmp : b.SizeKb.CompareTo(a.SizeKb);
-        });
+        var canon = SafetyGate.CanonicalizePath(expanded);
+        if (!string.IsNullOrEmpty(canon) && File.Exists(canon))
+            return true;
 
-        onProgress?.Invoke(new ProgressEventDto
+        if (ParseUninstallCommand(expanded, out var exe, out _))
         {
-            Channel = "scanJunk",
-            Stage = "done",
-            Message = $"残留扫描完成，共发现 {dtos.Count} 项",
-            Current = dtos.Count,
-            Total = dtos.Count
-        });
+            var exeCanon = SafetyGate.CanonicalizePath(exe);
+            if (!string.IsNullOrEmpty(exeCanon) && File.Exists(exeCanon))
+                return true;
+        }
 
-        return dtos;
+        return false;
     }
 
     private static bool IsLiveComClsidKey(string normRegPath)
     {
-        if (!normRegPath.Contains(@"\CLSID\{", StringComparison.OrdinalIgnoreCase))
-            return false;
         try
         {
-            using var inproc = RegBackupService.OpenKey(normRegPath + @"\InprocServer32", writable: false);
-            var dllPath = inproc?.GetValue(null) as string;
-            if (!string.IsNullOrWhiteSpace(dllPath))
+            if (normRegPath.Contains(@"\CLSID\{", StringComparison.OrdinalIgnoreCase))
             {
-                var expanded = SafetyGate.CanonicalizePath(dllPath);
-                if (!string.IsNullOrEmpty(expanded) && File.Exists(expanded))
-                    return true;
+                string[] serverSubs = { @"\InprocServer32", @"\InprocServer", @"\LocalServer32", @"\LocalServer", @"\InprocHandler32", @"\InprocHandler" };
+                foreach (var sub in serverSubs)
+                {
+                    using var k = RegBackupService.OpenKey(normRegPath + sub, writable: false);
+                    var val = k?.GetValue(null) as string;
+                    if (ComTargetFileExists(val))
+                        return true;
+                }
+                return false;
             }
-            using var localSrv = RegBackupService.OpenKey(normRegPath + @"\LocalServer32", writable: false);
-            var exeRaw = localSrv?.GetValue(null) as string;
-            if (!string.IsNullOrWhiteSpace(exeRaw))
+
+            // TypeLib：检查任意版本与任意区域 LCID 下的 win32 或 win64 指向文件是否仍存在
+            if (normRegPath.Contains(@"\TypeLib\{", StringComparison.OrdinalIgnoreCase))
             {
-                var parsed = ProcessTools.SeparateArgsFromCommand(exeRaw);
-                var exePath = SafetyGate.CanonicalizePath(parsed.FileName);
-                if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
-                    return true;
+                using var tlKey = RegBackupService.OpenKey(normRegPath, writable: false);
+                if (tlKey != null)
+                {
+                    foreach (var ver in tlKey.GetSubKeyNames())
+                    {
+                        using var verKey = tlKey.OpenSubKey(ver);
+                        if (verKey == null) continue;
+                        foreach (var lcid in verKey.GetSubKeyNames())
+                        {
+                            foreach (var arch in new[] { "win64", "win32" })
+                            {
+                                using var fKey = verKey.OpenSubKey($@"{lcid}\{arch}");
+                                if (ComTargetFileExists(fKey?.GetValue(null) as string))
+                                    return true;
+                            }
+                        }
+                    }
+                }
+                return false;
+            }
+
+            // ProgID：检查 CLSID 子键或 CurVer 指向的版本化 ProgID 是否对应活动文件
+            if (IsClassesRegistryPath(normRegPath))
+            {
+                using var progClsid = RegBackupService.OpenKey(normRegPath + @"\CLSID", writable: false);
+                var guid = (progClsid?.GetValue(null) as string)?.Trim();
+                if (!string.IsNullOrWhiteSpace(guid) && guid.StartsWith('{'))
+                {
+                    if (IsLiveComClsidKey($@"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\CLSID\{guid}") ||
+                        IsLiveComClsidKey($@"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID\{guid}") ||
+                        IsLiveComClsidKey($@"HKEY_CURRENT_USER\SOFTWARE\Classes\CLSID\{guid}") ||
+                        IsLiveComClsidKey($@"HKEY_CURRENT_USER\SOFTWARE\Classes\WOW6432Node\CLSID\{guid}"))
+                        return true;
+                }
+
+                using var curVerKey = RegBackupService.OpenKey(normRegPath + @"\CurVer", writable: false);
+                var curVerProgId = (curVerKey?.GetValue(null) as string)?.Trim();
+                if (!string.IsNullOrWhiteSpace(curVerProgId) && !curVerProgId.Contains('\\'))
+                {
+                    foreach (var clsRoot in new[] { @"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\", @"HKEY_CURRENT_USER\SOFTWARE\Classes\" })
+                    {
+                        using var cvClsid = RegBackupService.OpenKey(clsRoot + curVerProgId + @"\CLSID", writable: false);
+                        var cvGuid = (cvClsid?.GetValue(null) as string)?.Trim();
+                        if (!string.IsNullOrWhiteSpace(cvGuid) && cvGuid.StartsWith('{'))
+                        {
+                            if (IsLiveComClsidKey($@"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\CLSID\{cvGuid}") ||
+                                IsLiveComClsidKey($@"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID\{cvGuid}") ||
+                                IsLiveComClsidKey($@"HKEY_CURRENT_USER\SOFTWARE\Classes\CLSID\{cvGuid}") ||
+                                IsLiveComClsidKey($@"HKEY_CURRENT_USER\SOFTWARE\Classes\WOW6432Node\CLSID\{cvGuid}"))
+                                return true;
+                        }
+                    }
+                }
             }
         }
         catch
@@ -1280,7 +2231,9 @@ public sealed class BcuEngineService
     private static bool IsClassesRegistryPath(string normRegPath)
     {
         return normRegPath.StartsWith(@"HKEY_LOCAL_MACHINE\SOFTWARE\CLASSES\", StringComparison.OrdinalIgnoreCase) ||
+               normRegPath.StartsWith(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432NODE\CLASSES\", StringComparison.OrdinalIgnoreCase) ||
                normRegPath.StartsWith(@"HKEY_CURRENT_USER\SOFTWARE\CLASSES\", StringComparison.OrdinalIgnoreCase) ||
+               normRegPath.StartsWith(@"HKEY_CURRENT_USER\SOFTWARE\WOW6432NODE\CLASSES\", StringComparison.OrdinalIgnoreCase) ||
                normRegPath.StartsWith(@"HKEY_CLASSES_ROOT\", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -1290,6 +2243,7 @@ public sealed class BcuEngineService
         HashSet<string> otherPublishers,
         HashSet<string> liveInstallDirs,
         HashSet<string> liveRegKeys,
+        bool anyTargetStillInstalled,
         out string dedupeKey)
     {
         dedupeKey = "";
@@ -1316,7 +2270,7 @@ public sealed class BcuEngineService
         string kind, kindLabel, path, valueName = "";
         long sizeKb = -1;
         SafetyVerdict safety;
-        var stillInstalledTarget = liveInstallDirs.Count > 0 || liveRegKeys.Count > 0;
+        var stillInstalledTarget = anyTargetStillInstalled || liveInstallDirs.Count > 0 || liveRegKeys.Count > 0;
 
         if (r is FileSystemJunk fsj && fsj.Path != null)
         {
@@ -1328,9 +2282,21 @@ public sealed class BcuEngineService
             kind = isDir ? "dir" : "file";
             kindLabel = isDir ? "目录" : (canon.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ? "快捷方式" : "文件");
             path = canon;
-            sizeKb = isDir
-                ? RollbackTrashService.CalcDirectorySizeKb(canon)
-                : ((new FileInfo(canon).Length + 1023) / 1024);
+            if (isDir)
+            {
+                sizeKb = RollbackTrashService.CalcDirectorySizeKb(canon);
+            }
+            else
+            {
+                try
+                {
+                    sizeKb = SafetyGate.IsReparsePoint(canon) ? 0 : ((new FileInfo(canon).Length + 1023) / 1024);
+                }
+                catch
+                {
+                    return null; // 并发消失或失效符号链接安全跳过，绝不中断整个残留扫描
+                }
+            }
             safety = SafetyGate.CheckPath(canon, allowReal: true);
 
             // 保护尚未卸载的自身活动安装目录
@@ -1366,7 +2332,7 @@ public sealed class BcuEngineService
             if (safety.Allowed && liveRegKeys.Any(live => SafetyGate.PathHasPrefix(path, live) || SafetyGate.PathHasPrefix(live, path)))
                 safety = new SafetyVerdict(false, "目标程序尚未卸载，已保护其活动注册表卸载键");
             else if (safety.Allowed && IsLiveComClsidKey(path))
-                safety = new SafetyVerdict(false, "该 COM CLSID 指向的 DLL/EXE 仍存在于磁盘，禁止误删以防破坏系统或关联程序");
+                safety = new SafetyVerdict(false, "该 COM/TypeLib/ProgID 指向的 DLL/EXE 仍存在于磁盘，禁止误删以防破坏系统或关联程序");
             else if (safety.Allowed && IsSharedVendorRootRegistryKey(path, otherPublishers, out var vendorReason))
                 safety = new SafetyVerdict(false, vendorReason);
             dedupeKey = $"regKey|{path}";
@@ -1381,14 +2347,28 @@ public sealed class BcuEngineService
                 detail = "Windows 系统/驱动服务（防蓝屏红线：禁止在此删除服务）";
                 safety = new SafetyVerdict(false, "Windows 服务位于 HKLM\\SYSTEM，禁止通过残留清理删除以防蓝屏或断网");
             }
-            else
+            else if (sjn.Entry is StartupEntry se && !se.Disabled)
             {
                 kindLabel = "启动项";
+                path = se.IsRegKey ? $"{SafetyGate.NormalizeRegKey(se.ParentLongName)} => {se.EntryLongName}" : SafetyGate.CanonicalizePath(se.FullLongName);
+                detail = "开机启动项（已纳入安全闸门与 manifest.json 自动回滚，需人工勾选）";
+                if (stillInstalledTarget)
+                {
+                    safety = new SafetyVerdict(false, "目标程序尚未卸载，已保护其活动启动项");
+                }
+                else
+                {
+                    safety = se.IsRegKey
+                        ? SafetyGate.CheckRegistryValue(se.ParentLongName, se.EntryLongName, allowReal: true)
+                        : SafetyGate.CheckPath(se.FullLongName, allowReal: true);
+                }
+            }
+            else
+            {
+                kindLabel = "计划任务/插件";
                 path = sjn.GetDisplayName();
-                detail = "启动项（清理后不支持自动回滚，请人工核对）";
-                safety = stillInstalledTarget
-                    ? new SafetyVerdict(false, "目标程序尚未卸载，已保护其活动启动项")
-                    : new SafetyVerdict(true, "manual-only");
+                detail = "计划任务/浏览器扩展暂不支持自动回滚，已拦截自动删除";
+                safety = new SafetyVerdict(false, "计划任务/浏览器扩展暂不支持自动回滚，请使用系统管理工具手动处理");
             }
             dedupeKey = $"startup|{path}";
         }
@@ -1526,17 +2506,24 @@ public sealed class BcuEngineService
         if (e.IsProtected)
             return ("critical", "Windows 系统标记受保护组件，卸载可能破坏系统核心功能");
 
-        // 高危硬件/内核驱动（蓝屏、黑屏、断网、输入失灵高发源）
+        var winDir = SafetyGate.CanonicalizePath(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+        var instCanon = SafetyGate.CanonicalizePath(e.InstallLocation);
+        if (e.SystemComponent || (!string.IsNullOrEmpty(winDir) && !string.IsNullOrEmpty(instCanon) && SafetyGate.PathHasPrefix(instCanon, winDir)))
+            return ("critical", "Windows 系统级组件或位于系统目录内，卸载可能导致开始菜单、桌面外壳或系统功能异常");
+
+        // 高危硬件/内核驱动与底层安全组件（蓝屏、黑屏、断网、输入失灵高发源）
         string[] driverKeywords =
         {
             "Driver", "驱动", "Chipset", "Serial IO", "Management Engine", "ME WMI",
             "Ethernet", "Wi-Fi", "WLAN", "Wireless", "Bluetooth", "Audio Driver",
             "图形驱动", "Graphics", "Display Driver", "PhysX", "ViGEm", "Bus Driver",
             "Virtual Audio", "VBCABLE", "NVMe", "RAID", "ACPI", "Realtek", "Intel(R) Icls",
-            "Dynamic Application Loader", "Platform Controllers"
+            "Dynamic Application Loader", "Platform Controllers",
+            "AMD Software", "AMD Chipset", "Radeon Software", "Wintun", "Npcap", "WinPcap",
+            "Windows Security", "Windows Defender", "BitLocker", "VMware Tools", "VirtualBox Guest"
         };
         if (driverKeywords.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase)))
-            return ("critical", "硬件/内核驱动程序：卸载或静默批删可能导致蓝屏、黑屏、断网或外设失灵");
+            return ("critical", "硬件/内核驱动程序或底层安全组件：卸载或静默批删可能导致蓝屏、黑屏、断网或外设失灵");
 
         // 本工具自身与 Windows 核心运行环境依赖
         if (name.Contains("Edge WebView2", StringComparison.OrdinalIgnoreCase) ||
@@ -1558,9 +2545,10 @@ public sealed class BcuEngineService
 
     public static string ComputeEntryId(ApplicationUninstallerEntry e)
     {
-        var raw = !string.IsNullOrWhiteSpace(e.RegistryPath)
-            ? e.RegistryPath
-            : $"{e.UninstallerKind}|{e.DisplayName}|{e.InstallLocation}|{e.UninstallString}";
+        var normReg = SafetyGate.NormalizeRegKey(e.RegistryPath);
+        var raw = !string.IsNullOrWhiteSpace(normReg)
+            ? normReg
+            : $"{e.UninstallerKind}|{e.RatingId}|{e.Comment}|{e.DisplayName}|{e.InstallLocation}|{e.UninstallString}";
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(raw.ToLowerInvariant()));
         return Convert.ToHexString(hash)[..16].ToLowerInvariant();
     }

@@ -72,6 +72,7 @@ export interface CleanJunkResult {
   freedKb: number;
   trashDir: string;
   manifestPath: string;
+  cleanedIds?: string[];
   errors: string[];
 }
 

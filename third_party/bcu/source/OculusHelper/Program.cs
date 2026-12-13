@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2018 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): return ERROR_FUNCTION_FAILED instead of ERROR_SUCCESS when /uninstall throws an unexpected exception.
 */
 
 using System;
@@ -51,7 +52,7 @@ namespace OculusHelper
                 catch (Exception ex)
                 {
                     LogWriter.WriteExceptionToLog(ex);
-                    return (int)ResultWin32.ERROR_SUCCESS;
+                    return (int)ResultWin32.ERROR_FUNCTION_FAILED;
                 }
 
             return (int)ResultWin32.ERROR_BAD_ARGUMENTS;
