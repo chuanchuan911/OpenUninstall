@@ -1,4 +1,41 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#4f46e5"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">O</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="128" y1="12" x2="128" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#222631"/>
+      <stop offset="100%" stop-color="#0D0F14"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="128" cy="78" r="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F43F5E" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#F43F5E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="128" y1="12" x2="128" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="lid" x1="68" y1="74" x2="188" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB7185"/>
+      <stop offset="100%" stop-color="#E11D48"/>
+    </linearGradient>
+    <linearGradient id="body" x1="128" y1="100" x2="128" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Obsidian squircle container -->
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#bg)"/>
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#glow)"/>
+  <rect x="14.5" y="14.5" width="227" height="227" rx="51.5" stroke="url(#rim)" stroke-width="5"/>
+
+  <!-- Handle + lid bar (signature coral-rose accent) -->
+  <path d="M104 82V69C104 62.925 108.925 58 115 58H141C147.075 58 152 62.925 152 69V82" stroke="url(#lid)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M68 85H188" stroke="url(#lid)" stroke-width="16" stroke-linecap="round"/>
+
+  <!-- Tapered clean bin body -->
+  <path d="M82 104L91.5 182.5C92.6 191.3 100.1 198 109 198H147C155.9 198 163.4 191.3 164.5 182.5L174 104" stroke="url(#body)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Inner clean vertical vents -->
+  <path d="M112 126V169" stroke="url(#body)" stroke-width="13" stroke-linecap="round"/>
+  <path d="M144 126V169" stroke="url(#body)" stroke-width="13" stroke-linecap="round"/>
 </svg>
