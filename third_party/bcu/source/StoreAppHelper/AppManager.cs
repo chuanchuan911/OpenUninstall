@@ -1,7 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
-    Modified by OpenUninstall (2026): fall back to current-user PackageManager query when non-elevated; use Package.DisplayName directly and parallelize package metadata extraction.
+    Modified by OpenUninstall (2026): fall back to current-user PackageManager query when non-elevated; use Package.DisplayName directly and parallelize package metadata extraction; add bounded uninstall wait timeout and protect framework/resource/core system Store packages.
 */
 
 using System;
@@ -33,7 +33,12 @@ namespace StoreAppHelper
 
             Console.WriteLine($"Uninstalling \"{fullName}\"");
 
-            opCompletedEvent.WaitOne();
+            if (!opCompletedEvent.WaitOne(TimeSpan.FromMinutes(10)))
+            {
+                try { deploymentOperation.Cancel(); } catch { }
+                Console.WriteLine(@"Uninstallation timed out");
+                throw new TimeoutException("Store app removal timed out after 10 minutes.");
+            }
 
             // Check the status of the operation
             switch (deploymentOperation.Status)
@@ -124,19 +129,49 @@ namespace StoreAppHelper
                                            ?? (externalPath != null ? ExtractDisplayName(externalPath, package.Id.Name, publisherDisplayNameRes) : null);
                 }
 
+                var isCoreSystemPkg =
+                    package.SignatureKind == PackageSignatureKind.System ||
+                    package.IsFramework ||
+                    package.IsResourcePackage ||
+                    IsCriticalInboxStorePackage(package.Id.Name);
+
                 return new App(
                     fullName: package.Id.FullName,
                     displayName: FirstValidName(displayNameExtracted, displayNameRes, package.DisplayName) ?? package.InstalledLocation.DisplayName,
                     publisherDisplayName: FirstValidName(publisherDisplayNameExtracted, package.PublisherDisplayName) ?? "",
                     logo: logoPathExtracted,
                     installedLocation: installPath,
-                    isProtected: package.SignatureKind == PackageSignatureKind.System);
+                    isProtected: isCoreSystemPkg);
             }
             catch (SystemException exception)
             {
                 LogWriter.WriteExceptionToLog(exception);
                 return null;
             }
+        }
+
+        private static bool IsCriticalInboxStorePackage(string packageName)
+        {
+            if (string.IsNullOrWhiteSpace(packageName)) return false;
+            string[] prefixes =
+            {
+                "Microsoft.WindowsStore",
+                "Microsoft.DesktopAppInstaller",
+                "Microsoft.StorePurchaseApp",
+                "Microsoft.SecHealthUI",
+                "Microsoft.VCLibs",
+                "Microsoft.UI.Xaml",
+                "Microsoft.NET.Native",
+                "Microsoft.WindowsAppRuntime",
+                "Microsoft.Services.Store.Engagement",
+                "Microsoft.AAD.BrokerPlugin",
+                "Microsoft.AccountsControl",
+                "Microsoft.Windows.ShellExperienceHost",
+                "Microsoft.Windows.StartMenuExperienceHost",
+                "Microsoft.Windows.CloudExperienceHost",
+                "MicrosoftWindows.Client."
+            };
+            return prefixes.Any(p => packageName.StartsWith(p, StringComparison.OrdinalIgnoreCase));
         }
 
         private static string FirstValidName(params string[] names)

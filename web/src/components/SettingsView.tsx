@@ -8,6 +8,7 @@ interface SettingsViewProps {
   status: SystemStatus | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onSelectTheme: (t: ThemeId) => void;
+  onToast: (msg: string) => void;
 }
 
 export function SettingsView({
@@ -15,6 +16,7 @@ export function SettingsView({
   status,
   onUpdateSettings,
   onSelectTheme,
+  onToast,
 }: SettingsViewProps) {
   return (
     <div
@@ -166,8 +168,9 @@ export function SettingsView({
             </div>
             {status && (
               <>
-                <DirRow label="可恢复回收站" path={status.trashDir} />
-                <DirRow label="注册表备份目录" path={status.backupDir} />
+                <DirRow label="可恢复回收站" path={status.trashDir} onToast={onToast} />
+                <DirRow label="注册表备份目录" path={status.backupDir} onToast={onToast} />
+                {status.logsDir && <DirRow label="操作审计日志" path={status.logsDir} onToast={onToast} />}
               </>
             )}
           </div>
@@ -215,7 +218,7 @@ function SettingToggle({
   );
 }
 
-function DirRow({ label, path }: { label: string; path: string }) {
+function DirRow({ label, path, onToast }: { label: string; path: string; onToast: (msg: string) => void }) {
   return (
     <div className="py-3 flex items-center justify-between gap-4" style={{ borderColor: "var(--hairline)" }}>
       <span className="shrink-0 w-28" style={{ color: "var(--ink-muted)" }}>
@@ -226,7 +229,11 @@ function DirRow({ label, path }: { label: string; path: string }) {
       </span>
       <button
         type="button"
-        onClick={() => bridge.openFolder(path)}
+        onClick={() =>
+          bridge
+            .openFolder(path)
+            .catch((err) => onToast(`打开${label}失败：` + (err instanceof Error ? err.message : String(err))))
+        }
         className="h-7 px-2.5 rounded-lg border text-[11.5px] flex items-center gap-1 cursor-pointer shrink-0"
         style={{
           backgroundColor: "var(--bg-control)",

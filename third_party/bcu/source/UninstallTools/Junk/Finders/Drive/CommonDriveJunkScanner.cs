@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): skip directory reparse points (junctions/symlinks) during recursive junk traversal.
 */
 
 using System;
@@ -51,6 +52,9 @@ namespace UninstallTools.Junk.Finders.Drive
 
                 foreach (var dir in dirs)
                 {
+                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
+                        continue;
+
                     if (UninstallToolsGlobalConfig.IsSystemDirectory(dir))
                         continue;
 

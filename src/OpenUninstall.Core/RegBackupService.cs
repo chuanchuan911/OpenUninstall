@@ -107,11 +107,25 @@ public static class RegBackupService
         }
     }
 
+    internal static bool IsAmbiguousHkcrMergedKey(string fullKey, RegistryView view = RegistryView.Registry64)
+    {
+        if (!TrySplitRoot(fullKey, out var hive, out var subPath) || hive != RegistryHive.ClassesRoot)
+            return false;
+
+        var inCu = KeyExists($@"HKEY_CURRENT_USER\SOFTWARE\Classes\{subPath}", view);
+        var inLm = KeyExists($@"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\{subPath}", view);
+        return inCu && inLm;
+    }
+
     public static bool DeleteKeyTree(string fullKey, bool allowReal = true, RegistryView view = RegistryView.Registry64)
     {
         // 纵深防御：即使直接调用底层删除接口，也必须通过 SafetyGate 永久红线校验
         var verdict = SafetyGate.CheckRegistryKey(fullKey, allowReal);
         if (!verdict.Allowed)
+            return false;
+
+        // HKCR 是 HKCU\Software\Classes 与 HKLM\Software\Classes 的合并视图：若同一子键同时存在于两棵根树，拒绝直接删 HKCR 防不对称破坏
+        if (IsAmbiguousHkcrMergedKey(fullKey, view))
             return false;
 
         if (!TrySplitRoot(fullKey, out var hive, out var subPath))

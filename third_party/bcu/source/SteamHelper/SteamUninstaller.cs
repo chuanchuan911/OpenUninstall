@@ -1,26 +1,25 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): disable destructive Steam process kill + raw Directory.Delete in silent mode; always use official Steam uninstall protocol with bounded timeout and safe stdin check.
 */
 
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Threading;
 
 namespace SteamHelper
 {
     internal static class SteamUninstaller
     {
+        private static readonly TimeSpan MaxWaitDuration = TimeSpan.FromMinutes(20);
+
         public static void UninstallSteamApp(SteamApplicationInfo appInfo, bool silent)
         {
-            Console.WriteLine("Uninstalling SteamApp with ID {0}{1}", appInfo.AppId, silent ? " silently" : string.Empty);
-
-            if (silent)
-                QuietUninstall(appInfo);
-            else
-                LoudUninstall(appInfo);
+            Console.WriteLine("Uninstalling SteamApp with ID {0} via official Steam client", appInfo.AppId);
+            // OpenUninstall safety policy: never kill Steam.exe or call raw Directory.Delete bypassing SafetyGate/rollback.
+            LoudUninstall(appInfo);
         }
 
         private static void LoudUninstall(SteamApplicationInfo appInfo)
@@ -29,60 +28,22 @@ namespace SteamHelper
             var uninstallCommand = Misc.SeparateArgsFromCommand(appInfo.UninstallString);
             Process.Start(new ProcessStartInfo(uninstallCommand.Key, uninstallCommand.Value) { UseShellExecute = true });
 
-            Console.WriteLine();
-            Console.WriteLine("To stop waiting for Steam and cancel the operation press any key.");
-
+            var deadline = DateTime.UtcNow + MaxWaitDuration;
             while (File.Exists(appInfo.ManifestPath))
             {
+                if (DateTime.UtcNow >= deadline)
+                    throw new TimeoutException("Timed out waiting for Steam client to complete uninstall.");
+
                 Thread.Sleep(400);
-                if (Console.KeyAvailable)
-                    throw new OperationCanceledException();
-            }
-        }
-
-        private static void QuietUninstall(SteamApplicationInfo appInfo)
-        {
-            //var steamPath = Misc.SeparateArgsFromCommand(appInfo.UninstallString).Key;
-            //var processes = Process.GetProcesses().Where(x => x.MainModule.FileName.Equals(steamPath)).ToList();
-            var processes = Process.GetProcessesByName("Steam");
-            if (processes.Any())
-            {
-                Console.WriteLine("Killing Steam processes");
-                foreach (var process in processes)
+                try
                 {
-                    process.Kill();
-                    process.Dispose();
+                    if (!Console.IsInputRedirected && Console.KeyAvailable)
+                        throw new OperationCanceledException();
                 }
-            }
-
-            if (Directory.Exists(appInfo.DownloadDirectory))
-            {
-                Console.WriteLine("Deleting " + appInfo.DownloadDirectory);
-                Directory.Delete(appInfo.DownloadDirectory, true);
-            }
-
-            if (Directory.Exists(appInfo.WorkshopDirectory))
-            {
-                Console.WriteLine("Deleting " + appInfo.WorkshopDirectory);
-                Directory.Delete(appInfo.WorkshopDirectory, true);
-            }
-
-            if (File.Exists(appInfo.WorkshopManifestPath))
-            {
-                Console.WriteLine("Deleting " + appInfo.WorkshopManifestPath);
-                File.Delete(appInfo.WorkshopManifestPath);
-            }
-
-            if (Directory.Exists(appInfo.InstallDirectory))
-            {
-                Console.WriteLine("Deleting " + appInfo.InstallDirectory);
-                Directory.Delete(appInfo.InstallDirectory, true);
-            }
-
-            if (File.Exists(appInfo.ManifestPath))
-            {
-                Console.WriteLine("Deleting " + appInfo.ManifestPath);
-                File.Delete(appInfo.ManifestPath);
+                catch (InvalidOperationException)
+                {
+                    // Running without an interactive console handle (e.g., GUI host)
+                }
             }
         }
     }

@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): open HKLM\SOFTWARE\Microsoft\Tracing read-only during junk scanning.
 */
 
 using System;
@@ -50,7 +51,7 @@ namespace UninstallTools.Junk.Finders.Registry
 
             try
             {
-                using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Tracing", true))
+                using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Tracing", false))
                 {
                     if (key != null && target.SortedExecutables != null)
                     {

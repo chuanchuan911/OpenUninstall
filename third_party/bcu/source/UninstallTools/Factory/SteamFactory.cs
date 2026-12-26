@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): route SteamFactory junk scan errors to Trace instead of Debug.Fail/Console.WriteLine.
 */
 
 using System;
@@ -130,13 +131,13 @@ namespace UninstallTools.Factory
                 }
                 else
                 {
-                    Debug.Fail(target.InstallLocation + " does not point inside of a steam library's common folder");
+                    Trace.WriteLine(target.InstallLocation + " does not point inside of a steam library's common folder");
                 }
 
             }
             catch (SystemException e)
             {
-                Console.WriteLine(e);
+                Trace.WriteLine(e);
             }
             return results;
         }

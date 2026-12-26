@@ -44,6 +44,7 @@ public partial class MainWindow : Window
         PropertyNameCaseInsensitive = true
     };
 
+    private bool _isOffscreen;
     private string? _autoShotPath;
     private int _autoShotDelayMs = 2600;
     private string _initialTheme = "";
@@ -61,6 +62,23 @@ public partial class MainWindow : Window
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         StateChanged += OnWindowStateChanged;
+        Closing += OnWindowClosing;
+    }
+
+    private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_isOffscreen || !_engine.IsMutationInProgress)
+            return;
+
+        var res = System.Windows.MessageBox.Show(
+            "当前有卸载、残留清理或还原任务正在执行中。\n强行退出可能导致文件或回滚清单（manifest.json）处于未完成状态。\n\n确定仍要立即关闭 OpenUninstall 吗？",
+            "OpenUninstall 任务保护",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+
+        if (res != MessageBoxResult.Yes)
+            e.Cancel = true;
     }
 
     private void ParseArgs(string[] args)
@@ -70,6 +88,7 @@ public partial class MainWindow : Window
             var a = args[i].ToLowerInvariant();
             if (a == "--offscreen")
             {
+                _isOffscreen = true;
                 WindowStartupLocation = WindowStartupLocation.Manual;
                 Left = -3200;
                 Top = 80;
@@ -529,6 +548,7 @@ public partial class MainWindow : Window
         {
             SafetyGate.CanonicalizePath(CorePaths.TrashRootDir),
             SafetyGate.CanonicalizePath(CorePaths.BackupRootDir),
+            SafetyGate.CanonicalizePath(CorePaths.LogsDir),
             SafetyGate.SandboxDir
         };
 

@@ -115,6 +115,7 @@ export interface SystemStatus {
   sandboxDir: string;
   trashDir: string;
   backupDir: string;
+  logsDir?: string;
 }
 
 export interface AppSettings {

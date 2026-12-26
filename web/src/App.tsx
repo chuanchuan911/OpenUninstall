@@ -10,6 +10,7 @@ import type {
 } from "./types";
 import { getThemeMeta, normalizeThemeId } from "./lib/themes";
 import { bridge } from "./lib/bridge";
+import { computeRangeSelection } from "./lib/safetyLogic";
 import { TopBar } from "./components/TopBar";
 import { AppsView } from "./components/AppsView";
 import { DetailStage } from "./components/DetailStage";
@@ -199,22 +200,12 @@ export default function App() {
     }
   };
 
+  const appsById = useMemo(() => new Map(apps.map((a) => [a.id, a])), [apps]);
+
   const handleToggleSelect = (id: string, shiftKey: boolean, orderedIds: string[]) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (shiftKey && lastClickedIdRef.current) {
-        const a = orderedIds.indexOf(lastClickedIdRef.current);
-        const b = orderedIds.indexOf(id);
-        if (a !== -1 && b !== -1) {
-          const [start, end] = a < b ? [a, b] : [b, a];
-          for (let i = start; i <= end; i++) next.add(orderedIds[i]);
-          return next;
-        }
-      }
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    setSelectedIds((prev) =>
+      computeRangeSelection(prev, orderedIds, lastClickedIdRef.current, id, shiftKey, appsById)
+    );
     lastClickedIdRef.current = id;
   };
 
@@ -371,6 +362,7 @@ export default function App() {
             status={status}
             onUpdateSettings={updateSettings}
             onSelectTheme={(t) => updateSettings({ theme: t })}
+            onToast={showToast}
           />
         )}
       </main>
@@ -380,6 +372,7 @@ export default function App() {
           apps={uninstallModal.apps}
           initialSilent={uninstallModal.silent}
           defaultAutoScanJunk={settings.autoScanJunk}
+          isElevated={Boolean(status?.isElevated)}
           liveProgress={progress}
           onClose={() => setUninstallModal(null)}
           onCompleted={() => {

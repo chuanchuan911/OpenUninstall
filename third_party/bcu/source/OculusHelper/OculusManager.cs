@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2018 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): remove wildcard SearchOption.AllDirectories deletion in RemoveApp, validate canonicalName against path traversal, avoid following reparse points, and route exceptions to LogWriter instead of stdout.
 */
 
 using System;
@@ -42,7 +43,7 @@ namespace OculusHelper
                 }
                 catch (SystemException ex)
                 {
-                    Console.WriteLine(ex);
+                    LogWriter.WriteExceptionToLog(ex);
                 }
 
             const string oculusLibPath = @"Software\Oculus VR, LLC\Oculus\Libraries";
@@ -66,7 +67,7 @@ namespace OculusHelper
                 }
                 catch (SystemException ex)
                 {
-                    Console.WriteLine(ex);
+                    LogWriter.WriteExceptionToLog(ex);
                 }
 
             return libPaths.Select(x => x.Trim().ToLowerInvariant())
@@ -145,35 +146,56 @@ namespace OculusHelper
 
         public static void RemoveApp(OculusApp app)
         {
+            if (string.IsNullOrWhiteSpace(app.CanonicalName) ||
+                app.CanonicalName.Contains("..") ||
+                app.CanonicalName.IndexOfAny(new[] { '\\', '/', ':', '*', '?', '"', '<', '>', '|' }) >= 0)
+            {
+                throw new ArgumentException("Invalid Oculus canonical name: " + app.CanonicalName);
+            }
+
             CloseOculusClient();
 
             Console.WriteLine("Removing Oculus app: " + app.CanonicalName);
-            Debug.Assert(app.CanonicalName.Length > 10);
 
             foreach (var libraryLocation in OculusLibraryLocations)
             {
-                // Collect paths first to avoid crashing halfway
-                var dirs = Directory.GetDirectories(libraryLocation,
-                    $"*{app.CanonicalName}*", SearchOption.AllDirectories);
-                var files = Directory.GetFiles(libraryLocation,
-                    $"*{app.CanonicalName}*", SearchOption.AllDirectories);
-
-                foreach (var path in dirs)
+                var exactAppDir = Path.Combine(libraryLocation, "Software", app.CanonicalName);
+                if (Directory.Exists(exactAppDir))
                 {
-                    Console.WriteLine("Deleting " + path);
-                    Directory.Delete(path, true);
+                    Console.WriteLine("Deleting " + exactAppDir);
+                    DeleteDirectoryNoFollow(exactAppDir);
                 }
 
-                foreach (var path in files)
+                var manifestsDir = Path.Combine(libraryLocation, "Manifests");
+                foreach (var suffix in new[] { ".json", ".json.mini" })
                 {
-                    Console.WriteLine("Deleting " + path);
-                    File.Delete(path);
+                    var manifestFile = Path.Combine(manifestsDir, app.CanonicalName + suffix);
+                    if (File.Exists(manifestFile))
+                    {
+                        Console.WriteLine("Deleting " + manifestFile);
+                        File.Delete(manifestFile);
+                    }
                 }
             }
 
             RestartOculusService();
 
             Console.WriteLine("Finished");
+        }
+
+        private static void DeleteDirectoryNoFollow(string dirPath)
+        {
+            if (!Directory.Exists(dirPath)) return;
+            if ((File.GetAttributes(dirPath) & FileAttributes.ReparsePoint) != 0)
+            {
+                Directory.Delete(dirPath, false);
+                return;
+            }
+            foreach (var file in Directory.EnumerateFiles(dirPath))
+                File.Delete(file);
+            foreach (var sub in Directory.EnumerateDirectories(dirPath))
+                DeleteDirectoryNoFollow(sub);
+            Directory.Delete(dirPath, false);
         }
 
         /// <summary>

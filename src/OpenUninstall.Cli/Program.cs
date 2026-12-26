@@ -163,10 +163,26 @@ try
             if (string.IsNullOrWhiteSpace(inFile))
                 return Fail("缺少 --in", 2);
 
+            using var crossLock = BcuEngineService.TryAcquireCrossProcessMutationLock(0);
+            if (crossLock == null)
+                return Fail("另一个 OpenUninstall / oucli 进程正在执行卸载、清理或还原任务，请等待完成后重试", 4);
+
             var isBatch = Path.GetFileName(inFile).Equals("manifest.json", StringComparison.OrdinalIgnoreCase);
             var res = isBatch
                 ? RollbackTrashService.RestoreBatch(inFile, apply, allowReal)
                 : RegBackupService.RestoreBackup(inFile, apply, allowReal);
+
+            AuditLogService.WriteAudit("restore", new
+            {
+                kind = isBatch ? "batch" : "regBackup",
+                filePath = inFile,
+                apply,
+                ok = res.Ok,
+                restored = res.Restored,
+                failed = res.Failed,
+                summary = res.Summary,
+                error = res.Error
+            });
 
             if (asJson)
                 Console.WriteLine(JsonSerializer.Serialize(res, jsonOpts));

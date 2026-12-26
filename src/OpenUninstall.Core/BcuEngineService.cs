@@ -27,7 +27,65 @@ public sealed class BcuEngineService
     private readonly SemaphoreSlim _mutationLock = new(1, 1);
     private readonly SemaphoreSlim _scanLock = new(1, 1);
     private readonly SemaphoreSlim _junkScanLock = new(1, 1);
+    private int _activeMutations;
     private readonly Dictionary<string, ApplicationUninstallerEntry> _appsById = new(StringComparer.Ordinal);
+
+    public const string GlobalMutationMutexName = @"Local\OpenUninstall.GlobalMutationLock";
+    public bool IsMutationInProgress => Volatile.Read(ref _activeMutations) > 0 || _mutationLock.CurrentCount == 0;
+
+    public sealed class CrossProcessMutationGuard : IDisposable
+    {
+        private Mutex? _mutex;
+        private bool _disposed;
+
+        private CrossProcessMutationGuard(Mutex mutex) => _mutex = mutex;
+
+        public static CrossProcessMutationGuard? TryAcquire(int timeoutMs = 0, string? mutexName = null)
+        {
+            var name = string.IsNullOrWhiteSpace(mutexName) ? GlobalMutationMutexName : mutexName;
+            Mutex? m = null;
+            try
+            {
+                m = new Mutex(false, name);
+                bool acquired;
+                try
+                {
+                    acquired = m.WaitOne(timeoutMs);
+                }
+                catch (AbandonedMutexException)
+                {
+                    // 先前持有锁的进程异常崩溃：安全接管互斥锁，避免永久死锁
+                    acquired = true;
+                }
+
+                if (acquired)
+                    return new CrossProcessMutationGuard(m);
+
+                m.Dispose();
+                return null;
+            }
+            catch
+            {
+                m?.Dispose();
+                return null;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            var m = Interlocked.Exchange(ref _mutex, null);
+            if (m != null)
+            {
+                try { m.ReleaseMutex(); } catch { }
+                m.Dispose();
+            }
+        }
+    }
+
+    public static CrossProcessMutationGuard? TryAcquireCrossProcessMutationLock(int timeoutMs = 0)
+        => CrossProcessMutationGuard.TryAcquire(timeoutMs);
     private readonly Dictionary<string, IJunkResult> _junkById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JunkItemDto> _junkDtoById = new(StringComparer.Ordinal);
     private readonly IconCacheService _icons = new();
@@ -114,7 +172,8 @@ public sealed class BcuEngineService
             OsVersion = Environment.OSVersion.VersionString,
             SandboxDir = SafetyGate.SandboxDir,
             TrashDir = CorePaths.TrashRootDir,
-            BackupDir = CorePaths.BackupRootDir
+            BackupDir = CorePaths.BackupRootDir,
+            LogsDir = CorePaths.LogsDir
         };
     }
 
@@ -290,10 +349,24 @@ public sealed class BcuEngineService
 
         using var cts = new CancellationTokenSource();
         _activeUninstallCts = cts;
+        Interlocked.Increment(ref _activeMutations);
         try
         {
             return await Task.Run(() =>
             {
+                using var crossLock = CrossProcessMutationGuard.TryAcquire(0);
+                if (crossLock == null)
+                {
+                    return new UninstallBatchResultDto
+                    {
+                        Ok = false,
+                        Results = new List<UninstallAppResultDto>
+                        {
+                            new() { AppId = "", AppName = "跨进程并发保护", Ok = false, Error = "另一个 OpenUninstall / oucli 进程正在执行卸载、清理或还原任务，请等待完成后重试" }
+                        }
+                    };
+                }
+
                 var targets = new List<(string Id, ApplicationUninstallerEntry Entry)>();
                 var missingIds = new List<string>();
                 List<ApplicationUninstallerEntry> snapshotBefore;
@@ -363,8 +436,8 @@ public sealed class BcuEngineService
                         });
                         continue;
                     }
-                    // 对高危硬件驱动/系统受保护组件强制关闭静默模式，必须走官方交互式卸载向导
-                    var effectiveSilent = isCritical ? false : silent;
+                    // 对高危硬件驱动/系统受保护组件及 Steam 游戏强制关闭静默模式（Steam 禁止强杀客户端或绕过回滚裸删目录）
+                    var effectiveSilent = (isCritical || entry.UninstallerKind == UninstallerType.Steam) ? false : silent;
 
                     // 2. 安全闸门校验
                     if (!string.IsNullOrWhiteSpace(entry.RegistryPath))
@@ -535,6 +608,7 @@ public sealed class BcuEngineService
         }
         finally
         {
+            Interlocked.Decrement(ref _activeMutations);
             _activeUninstallCts = null;
             _mutationLock.Release();
         }
@@ -564,10 +638,22 @@ public sealed class BcuEngineService
             };
         }
 
+        Interlocked.Increment(ref _activeMutations);
         try
         {
             return await Task.Run(() =>
             {
+                using var crossLock = CrossProcessMutationGuard.TryAcquire(0);
+                if (crossLock == null)
+                {
+                    return new RestoreResultDto
+                    {
+                        Ok = false,
+                        DryRun = !apply,
+                        Error = "另一个 OpenUninstall / oucli 进程正在执行卸载、清理或还原任务，请等待完成后重试"
+                    };
+                }
+
                 var canon = SafetyGate.CanonicalizePath(filePath);
                 if (string.IsNullOrEmpty(canon) || SafetyGate.IsReparsePoint(canon))
                     return new RestoreResultDto { Ok = false, DryRun = !apply, Error = "无效或非法的恢复文件路径" };
@@ -575,6 +661,7 @@ public sealed class BcuEngineService
                 if (!SafetyGate.TryResolveFinalPath(canon, out var finalPath) || string.IsNullOrEmpty(finalPath))
                     return new RestoreResultDto { Ok = false, DryRun = !apply, Error = "安全拦截：恢复文件路径包含无法解析的重解析点/符号链接" };
 
+                RestoreResultDto res;
                 if (string.Equals(kind, "batch", StringComparison.OrdinalIgnoreCase))
                 {
                     var trashRoot = SafetyGate.CanonicalizePath(CorePaths.TrashRootDir);
@@ -586,12 +673,11 @@ public sealed class BcuEngineService
                         return new RestoreResultDto { Ok = false, DryRun = !apply, Error = "安全拦截：批次清单文件必须位于 OpenUninstall 回收站目录内" };
                     }
 
-                    var res = RollbackTrashService.RestoreBatch(canon, apply, allowReal);
+                    res = RollbackTrashService.RestoreBatch(canon, apply, allowReal);
                     if (apply && res.Restored > 0)
                     {
                         lock (_stateLock) { _lastScanDrives = null; }
                     }
-                    return res;
                 }
                 else
                 {
@@ -604,17 +690,30 @@ public sealed class BcuEngineService
                         return new RestoreResultDto { Ok = false, DryRun = !apply, Error = "安全拦截：注册表备份文件必须位于 OpenUninstall 备份目录内" };
                     }
 
-                    var res = RegBackupService.RestoreBackup(canon, apply, allowReal);
+                    res = RegBackupService.RestoreBackup(canon, apply, allowReal);
                     if (apply && res.Restored > 0)
                     {
                         lock (_stateLock) { _lastScanDrives = null; }
                     }
-                    return res;
                 }
+
+                AuditLogService.WriteAudit("restore", new
+                {
+                    kind,
+                    filePath = canon,
+                    apply,
+                    ok = res.Ok,
+                    restored = res.Restored,
+                    failed = res.Failed,
+                    summary = res.Summary,
+                    error = res.Error
+                });
+                return res;
             }).ConfigureAwait(false);
         }
         finally
         {
+            Interlocked.Decrement(ref _activeMutations);
             _mutationLock.Release();
         }
     }
@@ -728,14 +827,27 @@ public sealed class BcuEngineService
             };
         }
 
+        Interlocked.Increment(ref _activeMutations);
         try
         {
             return await Task.Run(() =>
             {
+                using var crossLock = CrossProcessMutationGuard.TryAcquire(0);
+                if (crossLock == null)
+                {
+                    return new CleanJunkResultDto
+                    {
+                        Ok = false,
+                        Errors = new List<string> { "另一个 OpenUninstall / oucli 进程正在执行卸载、清理或还原任务，请等待完成后重试" }
+                    };
+                }
+
                 var distinctIds = junkIds.Distinct(StringComparer.Ordinal).ToList();
                 var rawSelected = new List<(string Id, JunkItemDto Dto, IJunkResult? Raw)>();
+                List<ApplicationUninstallerEntry> liveSnapshot;
                 lock (_stateLock)
                 {
+                    liveSnapshot = _allEntries.ToList();
                     foreach (var id in distinctIds)
                     {
                         if (_junkDtoById.TryGetValue(id, out var dto))
@@ -745,6 +857,7 @@ public sealed class BcuEngineService
                         }
                     }
                 }
+                var liveInstalledRoots = CollectOtherInstalledRoots(liveSnapshot, Array.Empty<ApplicationUninstallerEntry>());
 
                 if (distinctIds.Count == 0)
                     return new CleanJunkResultDto { Ok = true };
@@ -814,6 +927,16 @@ public sealed class BcuEngineService
                                 blocked++;
                                 failed++;
                                 errors.Add($"安全闸门拦截 {dto.Path}：{v.Reason}");
+                                continue;
+                            }
+
+                            // TOCTOU 写前二次校验：防止扫描与清理间隔期有仍处于已装状态的程序共享该目录
+                            var dirCanon = SafetyGate.CanonicalizePath(dto.Path);
+                            if (dto.Kind == "dir" && IsSharedOrAncestorOfInstalledApp(dirCanon, liveInstalledRoots, out var liveConflict))
+                            {
+                                blocked++;
+                                failed++;
+                                errors.Add($"TOCTOU 二次安全拦截 {dto.Path}：检测到当前已安装程序（{liveConflict}）共享或位于该目录内");
                                 continue;
                             }
 
@@ -1072,7 +1195,7 @@ public sealed class BcuEngineService
                     Total = selected.Count
                 });
 
-                return new CleanJunkResultDto
+                var cleanRes = new CleanJunkResultDto
                 {
                     Ok = failed == 0,
                     Deleted = deleted,
@@ -1084,10 +1207,25 @@ public sealed class BcuEngineService
                     CleanedIds = cleanedIds,
                     Errors = errors
                 };
+
+                AuditLogService.WriteAudit("cleanJunk", new
+                {
+                    targetName,
+                    requested = distinctIds.Count,
+                    deleted,
+                    failed,
+                    blocked,
+                    freedKb,
+                    manifestPath,
+                    errors = errors.Take(10).ToList()
+                });
+
+                return cleanRes;
             }).ConfigureAwait(false);
         }
         finally
         {
+            Interlocked.Decrement(ref _activeMutations);
             _mutationLock.Release();
         }
     }
@@ -1574,48 +1712,32 @@ public sealed class BcuEngineService
             // 1. 严禁放行 BCU SimpleDelete 的 cmd.exe /C del /F /S /Q，强制改走 SafetyGate + 批次回收站可回滚删除！
             if (entry.UninstallerKind == UninstallerType.SimpleDelete)
             {
-                return ExecuteSafeSimpleDelete(appId, entry, allowReal, backupPath, allSnapshot);
+                var simpleRes = ExecuteSafeSimpleDelete(appId, entry, allowReal, backupPath, allSnapshot);
+                AuditLogService.WriteAudit("uninstall", new
+                {
+                    appId,
+                    appName = entry.DisplayName,
+                    kind = entry.UninstallerKind.ToString(),
+                    silent = false,
+                    command = "[SafeSimpleDelete -> RollbackTrash]",
+                    ok = simpleRes.Ok,
+                    exitCode = simpleRes.ExitCode,
+                    backupPath = simpleRes.BackupPath,
+                    error = simpleRes.Error
+                });
+                return simpleRes;
             }
 
-            // 2. Store / Steam / Oculus / Chocolatey / 正规 Scoop 使用 BCUninstaller 原生辅助器
-            // 注意：非 Scoop 的任意 Win32 PowerShell 卸载命令不得绕过危险 Shell 检测与 Job Object！
-            var useBcuNativeHelper =
-                entry.UninstallerKind is UninstallerType.StoreApp or UninstallerType.Steam or UninstallerType.Oculus or UninstallerType.Chocolatey ||
-                (entry.UninstallerKind == UninstallerType.PowerShell && IsScoopUninstallEntry(entry));
-            if (useBcuNativeHelper)
-            {
-                using var proc = entry.RunUninstaller(silentIfAvailable: silent, simulate: false);
-                if (proc == null)
-                {
-                    return new UninstallAppResultDto
-                    {
-                        AppId = appId,
-                        AppName = entry.DisplayName,
-                        Ok = false,
-                        BackupPath = backupPath,
-                        Error = "卸载辅助进程未返回有效句柄，无法确认卸载完成（已中止后续残留清理）"
-                    };
-                }
-
-                var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(30);
-                while (DateTime.UtcNow < deadline)
-                {
-                    if (ct.IsCancellationRequested)
-                        return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, BackupPath = backupPath, Error = "用户已跳过等待（卸载器可能仍在后台运行）" };
-                    if (proc.WaitForExit(150))
-                        return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = proc.ExitCode == 0, ExitCode = proc.ExitCode, BackupPath = backupPath, Error = proc.ExitCode == 0 ? "" : $"卸载器返回退出码 {proc.ExitCode}" };
-                }
-                return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, TimedOut = true, BackupPath = backupPath, Error = "卸载等待超时（30分钟）" };
-            }
-
-            // 3. 传统桌面卸载器（MSI / WiX Burn / Inno / NSIS / Squirrel / 未知）
-            var cmdRaw = (silent && entry.QuietUninstallPossible && !string.IsNullOrWhiteSpace(entry.QuietUninstallString))
+            // 2. 全部卸载器（含 Store / Steam / Oculus / Chocolatey / Scoop 及 MSI / Inno / NSIS / Squirrel 等）
+            // 统一经由 ParseUninstallCommand + IsDangerousShellDelete + JobProcessRunner 受控执行，彻底移除 BCU UseShellExecute 裸回退！
+            var effectiveSilent = entry.UninstallerKind == UninstallerType.Steam ? false : silent;
+            var cmdRaw = (effectiveSilent && entry.QuietUninstallPossible && !string.IsNullOrWhiteSpace(entry.QuietUninstallString))
                 ? entry.QuietUninstallString
                 : entry.UninstallString;
 
             if (string.IsNullOrWhiteSpace(cmdRaw))
             {
-                return new UninstallAppResultDto
+                var noCmd = new UninstallAppResultDto
                 {
                     AppId = appId,
                     AppName = entry.DisplayName,
@@ -1623,11 +1745,13 @@ public sealed class BcuEngineService
                     BackupPath = backupPath,
                     Error = "该条目没有可用的卸载命令"
                 };
+                AuditLogService.WriteAudit("uninstall", new { appId, appName = entry.DisplayName, kind = entry.UninstallerKind.ToString(), ok = false, error = noCmd.Error });
+                return noCmd;
             }
 
             if (!ParseUninstallCommand(cmdRaw, out var exe, out var args))
             {
-                return new UninstallAppResultDto
+                var parseErr = new UninstallAppResultDto
                 {
                     AppId = appId,
                     AppName = entry.DisplayName,
@@ -1635,47 +1759,93 @@ public sealed class BcuEngineService
                     BackupPath = backupPath,
                     Error = "无法安全解析卸载命令行"
                 };
+                AuditLogService.WriteAudit("uninstall", new { appId, appName = entry.DisplayName, kind = entry.UninstallerKind.ToString(), command = cmdRaw, ok = false, error = parseErr.Error });
+                return parseErr;
             }
 
-            // 防护：拦截任何伪装成 cmd / cmd.exe + del/erase/rd/rmdir 的无保护粉碎命令
-            if (IsDangerousShellDelete(exe, args))
+            // 防护：SteamHelper 绝不允许携带 /silent（避免强杀 Steam 客户端与绕过回滚裸删目录）
+            if (entry.UninstallerKind == UninstallerType.Steam &&
+                Path.GetFileName(exe).Equals("SteamHelper.exe", StringComparison.OrdinalIgnoreCase))
             {
-                return ExecuteSafeSimpleDelete(appId, entry, allowReal, backupPath, allSnapshot);
+                args = Regex.Replace(args, @"(^|\s)/s(ilent)?(?=\s|$)", " ", RegexOptions.IgnoreCase).Trim();
             }
 
-            args = BuildUninstallArguments(exe, args, entry.UninstallerKind, silent);
+            // 防护：拦截任何伪装成 cmd / powershell 粉碎命令（正规 Scoop 经 IsScoopUninstallEntry / IsSafeScoopUninstallArgs 校验后放行）
+            var isVerifiedScoop = entry.UninstallerKind == UninstallerType.PowerShell && IsScoopUninstallEntry(entry);
+            if (!isVerifiedScoop && IsDangerousShellDelete(exe, args))
+            {
+                var intercepted = ExecuteSafeSimpleDelete(appId, entry, allowReal, backupPath, allSnapshot);
+                AuditLogService.WriteAudit("uninstall", new
+                {
+                    appId,
+                    appName = entry.DisplayName,
+                    kind = entry.UninstallerKind.ToString(),
+                    silent = false,
+                    command = "[InterceptedDangerousShell -> SafeSimpleDelete]",
+                    ok = intercepted.Ok,
+                    exitCode = intercepted.ExitCode,
+                    backupPath = intercepted.BackupPath,
+                    error = intercepted.Error
+                });
+                return intercepted;
+            }
+
+            args = BuildUninstallArguments(exe, args, entry.UninstallerKind, effectiveSilent);
+            var fullCmdForAudit = string.IsNullOrWhiteSpace(args) ? $"\"{exe}\"" : $"\"{exe}\" {args}";
 
             var run = JobProcessRunner.RunAndWaitTree(exe, args, TimeSpan.FromMinutes(30), allowElevation: true, cancellationToken: ct);
+            UninstallAppResultDto finalRes;
             if (!run.Launched)
             {
                 var launchErr = run.Cancelled && run.LastWin32Error == 1223
                     ? "用户取消了 UAC 管理员提权请求"
                     : $"卸载程序启动失败（Win32 错误 {run.LastWin32Error}）";
-                return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, BackupPath = backupPath, Error = launchErr };
+                finalRes = new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, BackupPath = backupPath, Error = launchErr };
             }
-            if (run.Cancelled)
-                return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, BackupPath = backupPath, Error = "已停止等待卸载器（若卸载窗口仍在运行请手动完成）" };
-            if (run.TimedOut)
-                return new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, TimedOut = true, BackupPath = backupPath, Error = "卸载等待超时（30分钟，进程未强杀）" };
-
-            // MSI / Burn 3010 = 卸载成功但需要重启
-            var success = run.ExitCode == 0 || (entry.UninstallerKind == UninstallerType.Msiexec && run.ExitCode == 3010);
-            var isHklm = !string.IsNullOrWhiteSpace(entry.RegistryPath) &&
-                         entry.RegistryPath.StartsWith("HKEY_LOCAL_MACHINE", StringComparison.OrdinalIgnoreCase);
-            var exitErr = success
-                ? ""
-                : (!IsElevated() && isHklm
-                    ? $"卸载程序退出码 {run.ExitCode}（该应用为系统级安装，建议以管理员身份运行 OpenUninstall 后重试）"
-                    : $"卸载程序退出码 {run.ExitCode}");
-            return new UninstallAppResultDto
+            else if (run.Cancelled)
             {
-                AppId = appId,
-                AppName = entry.DisplayName,
-                Ok = success,
-                ExitCode = run.ExitCode,
-                BackupPath = backupPath,
-                Error = exitErr
-            };
+                finalRes = new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, BackupPath = backupPath, Error = "已停止等待卸载器（若卸载窗口仍在运行请手动完成）" };
+            }
+            else if (run.TimedOut)
+            {
+                finalRes = new UninstallAppResultDto { AppId = appId, AppName = entry.DisplayName, Ok = false, TimedOut = true, BackupPath = backupPath, Error = "卸载等待超时（30分钟，进程未强杀）" };
+            }
+            else
+            {
+                // MSI / Burn 3010 = 卸载成功但需要重启
+                var success = run.ExitCode == 0 || (entry.UninstallerKind == UninstallerType.Msiexec && run.ExitCode == 3010);
+                var isHklm = !string.IsNullOrWhiteSpace(entry.RegistryPath) &&
+                             entry.RegistryPath.StartsWith("HKEY_LOCAL_MACHINE", StringComparison.OrdinalIgnoreCase);
+                var exitErr = success
+                    ? ""
+                    : (!IsElevated() && isHklm
+                        ? $"卸载程序退出码 {run.ExitCode}（该应用为系统级安装，建议以管理员身份运行 OpenUninstall 后重试）"
+                        : $"卸载程序退出码 {run.ExitCode}");
+                finalRes = new UninstallAppResultDto
+                {
+                    AppId = appId,
+                    AppName = entry.DisplayName,
+                    Ok = success,
+                    ExitCode = run.ExitCode,
+                    BackupPath = backupPath,
+                    Error = exitErr
+                };
+            }
+
+            AuditLogService.WriteAudit("uninstall", new
+            {
+                appId,
+                appName = entry.DisplayName,
+                kind = entry.UninstallerKind.ToString(),
+                silent = effectiveSilent,
+                command = fullCmdForAudit,
+                ok = finalRes.Ok,
+                exitCode = finalRes.ExitCode,
+                timedOut = finalRes.TimedOut,
+                backupPath = finalRes.BackupPath,
+                error = finalRes.Error
+            });
+            return finalRes;
         }
         catch (Exception ex)
         {
@@ -1845,7 +2015,7 @@ public sealed class BcuEngineService
         return roots;
     }
 
-    private static bool IsSharedOrAncestorOfInstalledApp(
+    internal static bool IsSharedOrAncestorOfInstalledApp(
         string candidateDir,
         IReadOnlyList<(string RootPath, string AppName)> otherRoots,
         out string conflictApp)
@@ -2482,8 +2652,8 @@ public sealed class BcuEngineService
             InstallLocation = e.InstallLocation ?? "",
             RegistryPath = regPath,
             UninstallString = e.UninstallString ?? "",
-            QuietUninstallString = e.QuietUninstallString ?? "",
-            QuietPossible = e.QuietUninstallPossible,
+            QuietUninstallString = e.UninstallerKind == UninstallerType.Steam ? "" : (e.QuietUninstallString ?? ""),
+            QuietPossible = e.UninstallerKind != UninstallerType.Steam && e.QuietUninstallPossible,
             UninstallPossible = e.UninstallPossible,
             IsProtected = e.IsProtected,
             IsOrphaned = e.IsOrphaned,
@@ -2525,11 +2695,24 @@ public sealed class BcuEngineService
         if (driverKeywords.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase)))
             return ("critical", "硬件/内核驱动程序或底层安全组件：卸载或静默批删可能导致蓝屏、黑屏、断网或外设失灵");
 
-        // 本工具自身与 Windows 核心运行环境依赖
+        // 本工具自身与 Windows 核心运行环境及关键应用商店内置包依赖
+        var storePkgId = $"{e.RatingId} {e.Comment}";
+        string[] criticalStorePackages =
+        {
+            "Microsoft.WindowsStore", "Microsoft.DesktopAppInstaller", "Microsoft.StorePurchaseApp",
+            "Microsoft.SecHealthUI", "Microsoft.VCLibs", "Microsoft.UI.Xaml", "Microsoft.NET.Native",
+            "Microsoft.WindowsAppRuntime", "Microsoft.AAD.BrokerPlugin", "Microsoft.AccountsControl",
+            "Microsoft.Windows.ShellExperienceHost", "Microsoft.Windows.StartMenuExperienceHost",
+            "Microsoft.Windows.CloudExperienceHost", "MicrosoftWindows.Client."
+        };
         if (name.Contains("Edge WebView2", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("Windows Subsystem for Linux", StringComparison.OrdinalIgnoreCase) ||
-            name.Contains("Windows App Runtime", StringComparison.OrdinalIgnoreCase))
-            return ("critical", "Windows 核心运行组件（WebView2/WSL）：卸载会导致 OpenUninstall 及大量现代应用无法启动");
+            name.Contains("Windows App Runtime", StringComparison.OrdinalIgnoreCase) ||
+            (e.UninstallerKind == UninstallerType.StoreApp && criticalStorePackages.Any(p => storePkgId.Contains(p, StringComparison.OrdinalIgnoreCase))))
+            return ("critical", "Windows 核心运行组件或关键内置应用包（WebView2/Store/WinUI/WSL）：卸载会导致 OpenUninstall 或系统内置功能异常");
+
+        if (e.UninstallerKind == UninstallerType.Oculus)
+            return ("caution", "Oculus VR 应用卸载过程将自动重启 OVRService 服务并移除对应库目录，请确认未在使用 VR 设备");
 
         // 共享运行库（谨慎）
         string[] runtimeKeywords =

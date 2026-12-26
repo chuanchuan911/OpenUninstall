@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): enforce exact Steam AppID token boundary matching and path-segment prefix matching, and remove Debug.Fail dialogs.
 */
 
 using System;
@@ -37,7 +38,6 @@ namespace UninstallTools.Junk.Finders.Misc
             catch (Exception ex)
             {
                 Trace.WriteLine(ex);
-                Debug.Fail(ex.ToString());
             }
             return Enumerable.Empty<string>();
         }
@@ -70,7 +70,6 @@ namespace UninstallTools.Junk.Finders.Misc
                     var failMessage = "Failed to resolve shortcut: " + linkFilename;
                     Trace.WriteLine(failMessage);
                     Trace.WriteLine(ex);
-                    Debug.Fail(failMessage);
                 }
             }
 
@@ -135,8 +134,7 @@ namespace UninstallTools.Junk.Finders.Misc
             {
                 foreach (var source in _links)
                 {
-                    if (source.LinkTarget.Contains(appId, StringComparison.Ordinal)
-                        && source.LinkTarget.Contains("steam", StringComparison.OrdinalIgnoreCase))
+                    if (MatchesSteamAppId(source.LinkTarget, appId))
                     {
                         var result = CreateJunkNode(source, target);
                         yield return result;
@@ -145,8 +143,21 @@ namespace UninstallTools.Junk.Finders.Misc
             }
             else
             {
-                Debug.Fail("Steam app has an invalid RegistryKeyName, it should contain its ID. Actual value: " + target.RegistryKeyName);
+                Trace.WriteLine("Steam app has an invalid RegistryKeyName, it should contain its ID. Actual value: " + target.RegistryKeyName);
             }
+        }
+
+        public static bool MatchesSteamAppId(string linkTarget, string appId)
+        {
+            if (string.IsNullOrWhiteSpace(linkTarget) || string.IsNullOrWhiteSpace(appId))
+                return false;
+
+            if (!linkTarget.Contains("steam", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            return System.Text.RegularExpressions.Regex.IsMatch(
+                linkTarget,
+                $@"(?:^|[^0-9]){System.Text.RegularExpressions.Regex.Escape(appId)}(?:$|[^0-9])");
         }
 
         public override string CategoryName => Localisation.Junk_Shortcut_GroupName;
@@ -164,7 +175,7 @@ namespace UninstallTools.Junk.Finders.Misc
 
             foreach (var source in _links)
             {
-                if (source.LinkTarget.Contains(target, StringComparison.InvariantCultureIgnoreCase))
+                if (PathTools.SubPathIsInsideBasePath(target, source.LinkTarget, true, true))
                 {
                     var result = CreateJunkNode(source, entry);
                     if (!targetIsSafe)

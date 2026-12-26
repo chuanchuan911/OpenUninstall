@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): never emit destructive SteamHelper /silent commands that kill Steam.exe and bypass rollback.
 */
 
 using System;
@@ -17,11 +18,10 @@ namespace UninstallTools.Factory.InfoAdders
             var appId = target.RatingId.Split(new[] { " " }, StringSplitOptions.RemoveEmptyEntries).Last();
             if (!int.TryParse(appId, out _)) return;
 
-            if(!target.UninstallPossible || UninstallToolsGlobalConfig.QuietAutomatization)
+            if (!target.UninstallPossible || UninstallToolsGlobalConfig.QuietAutomatization)
                 target.UninstallString = $"\"{SteamFactory.SteamHelperPath}\" uninstall {appId}";
 
-            if (UninstallToolsGlobalConfig.QuietAutomatization)
-                target.QuietUninstallString = $"\"{SteamFactory.SteamHelperPath}\" uninstall /silent {appId}";
+            target.QuietUninstallString = null;
         }
 
         public string[] RequiredValueNames { get; } = {

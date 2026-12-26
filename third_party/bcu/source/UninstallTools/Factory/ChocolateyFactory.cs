@@ -1,10 +1,12 @@
-﻿using Klocman.Tools;
+﻿// Modified by OpenUninstall (2026): validate Chocolatey package identifiers before building uninstall commands and enforce bounded async stdout read + exit timeout.
+using Klocman.Tools;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using UninstallTools.Properties;
 
 namespace UninstallTools.Factory
@@ -81,6 +83,7 @@ namespace UninstallTools.Factory
 
                 var kvps = ExtractPackageInformation(info);
                 if (kvps.Count == 0) continue;
+                if (!Regex.IsMatch(appName.name, @"^[a-zA-Z0-9._-]+$")) continue;
 
                 var entry = new ApplicationUninstallerEntry();
 
@@ -181,19 +184,38 @@ namespace UninstallTools.Factory
 
         private static string StartProcessAndReadOutput(string filename, string args)
         {
-            using (var process = Process.Start(new ProcessStartInfo(filename, args)
+            try
             {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = false,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.Default
-            }))
+                using (var process = Process.Start(new ProcessStartInfo(filename, args)
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = false,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.Default
+                }))
+                {
+                    if (process == null) return null;
+                    var sw = Stopwatch.StartNew();
+                    var readTask = process.StandardOutput.ReadToEndAsync();
+                    var completed = readTask.Wait(15000);
+                    var remainingMs = (int)Math.Max(100, 15000 - sw.ElapsedMilliseconds);
+                    var exited = completed && process.WaitForExit(remainingMs);
+                    if (!exited)
+                    {
+                        try { process.Kill(entireProcessTree: true); } catch { }
+                        try { readTask.Wait(500); } catch { }
+                        Trace.WriteLine($"[Chocolatey] Timed out running {filename} {args} after {sw.ElapsedMilliseconds}ms");
+                        return null;
+                    }
+                    Trace.WriteLine($"[Performance] Running command {filename} {args} took {sw.ElapsedMilliseconds}ms");
+                    return readTask.GetAwaiter().GetResult();
+                }
+            }
+            catch (Exception ex)
             {
-                var sw = Stopwatch.StartNew();
-                var output = process?.StandardOutput.ReadToEnd();
-                Trace.WriteLine($"[Performance] Running command {filename} {args} took {sw.ElapsedMilliseconds}ms");
-                return output;
+                Trace.WriteLine($"[Chocolatey] Failed running {filename} {args}: {ex.Message}");
+                return null;
             }
         }
     }

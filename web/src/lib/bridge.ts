@@ -115,6 +115,7 @@ class NativeBridge {
         sandboxDir: "C:\\Users\\Dev\\AppData\\Local\\OpenUninstall\\sandbox",
         trashDir: "C:\\Users\\Dev\\AppData\\Local\\OpenUninstall\\trash",
         backupDir: "C:\\Users\\Dev\\AppData\\Local\\OpenUninstall\\backups",
+        logsDir: "C:\\Users\\Dev\\AppData\\Local\\OpenUninstall\\logs",
       } satisfies SystemStatus;
     }
     if (method === "apps.list" || method === "recovery.list" || method.startsWith("junk.scan")) {

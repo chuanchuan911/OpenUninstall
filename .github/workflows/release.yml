@@ -38,6 +38,10 @@ jobs:
           OU_NO_SIGN: "1"
         run: node tools/build.mjs
 
+      - name: Run frontend safety logic unit tests
+        working-directory: web
+        run: pnpm test
+
       - name: Run Release x64 unit & security tests
         run: dotnet test src/OpenUninstall.Tests/OpenUninstall.Tests.csproj -c Release -p:Platform=x64 --nologo
 

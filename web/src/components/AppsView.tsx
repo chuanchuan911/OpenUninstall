@@ -10,6 +10,12 @@ import {
 } from "lucide-react";
 import type { AppItem, ProgressEvent } from "../types";
 import { formatSizeKb } from "../lib/themes";
+import {
+  computeBulkSelectableIds,
+  countHiddenSelected,
+  isCriticalApp,
+  toggleVisibleSafeSelection,
+} from "../lib/safetyLogic";
 import { AppIcon } from "./AppIcon";
 
 type FilterKey = "all" | "desktop" | "store" | "game" | "large";
@@ -113,8 +119,14 @@ export function AppsView({
   );
 
   const anySelected = selectedIds.size > 0;
-  const allFilteredSelected =
-    filtered.length > 0 && filtered.every((a) => selectedIds.has(a.id));
+  const hiddenSelectedCount = useMemo(
+    () => countHiddenSelected(selectedIds, filtered),
+    [selectedIds, filtered]
+  );
+  const safeSelectableIds = useMemo(() => computeBulkSelectableIds(filtered), [filtered]);
+  const allSafeFilteredSelected =
+    safeSelectableIds.length > 0 && safeSelectableIds.every((id) => selectedIds.has(id));
+  const isFilteredView = query.trim().length > 0 || filter !== "all";
 
   const virtualizer = useVirtualizer({
     count: filtered.length,
@@ -136,16 +148,8 @@ export function AppsView({
     setSortBy(SORT_CYCLE[(idx + 1) % SORT_CYCLE.length]);
   };
 
-  const toggleAll = () => {
-    if (allFilteredSelected) {
-      const next = new Set(selectedIds);
-      for (const a of filtered) next.delete(a.id);
-      onSetSelectedIds(next);
-    } else {
-      const next = new Set(selectedIds);
-      for (const a of filtered) next.add(a.id);
-      onSetSelectedIds(next);
-    }
+  const toggleVisibleSafe = () => {
+    onSetSelectedIds(toggleVisibleSafeSelection(selectedIds, filtered));
   };
 
   return (
@@ -270,18 +274,57 @@ export function AppsView({
             >
               {includeSystem ? "✓ 含系统组件" : "系统组件"}
             </button>
-            <button
-              type="button"
-              onClick={toggleAll}
-              className="transition-colors cursor-pointer"
-              style={{
-                color: anySelected ? "var(--ink-primary)" : "var(--ink-muted)",
-              }}
-            >
-              {allFilteredSelected ? "取消全选" : anySelected ? `已选 ${selectedIds.size}` : "多选"}
-            </button>
+            {isFilteredView && safeSelectableIds.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleVisibleSafe}
+                className="transition-colors cursor-pointer"
+                style={{
+                  color: allSafeFilteredSelected ? "var(--ink-primary)" : "var(--ink-muted)",
+                }}
+                title="仅选择当前筛选内的非高危普通应用（自动跳过硬件驱动与受保护系统组件）"
+              >
+                {allSafeFilteredSelected ? "取消当前" : `全选普通项 (${safeSelectableIds.length})`}
+              </button>
+            )}
+            {anySelected && (
+              <button
+                type="button"
+                onClick={() => onSetSelectedIds(new Set())}
+                className="transition-colors cursor-pointer font-medium"
+                style={{ color: "var(--accent)" }}
+                title="清空全部已勾选应用（包含当前筛选外隐藏的勾选项）"
+              >
+                清空已选 ({selectedIds.size})
+              </button>
+            )}
           </div>
         </div>
+
+        {hiddenSelectedCount > 0 && (
+          <div
+            className="px-3 py-1.5 rounded-lg border text-[11.5px] flex items-center justify-between gap-2"
+            style={{
+              backgroundColor: "var(--warning-soft)",
+              borderColor: "color-mix(in srgb, var(--warning) 35%, transparent)",
+              color: "var(--warning)",
+            }}
+          >
+            <span>
+              当前筛选隐藏了 {hiddenSelectedCount} 个已勾选应用（共已选 {selectedIds.size} 个）
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setFilter("all");
+                onQueryChange("");
+              }}
+              className="underline cursor-pointer shrink-0 font-medium"
+            >
+              显示全部
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Borderless Hairline List */}
@@ -383,7 +426,7 @@ export function AppsView({
 
                     {/* Clean Typographic Title + Quiet Dot-Separated Subtitle */}
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-baseline gap-2 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
                         <span
                           className="text-[13.5px] font-medium truncate tracking-[-0.005em]"
                           style={{ color: "var(--ink-primary)" }}
@@ -391,6 +434,30 @@ export function AppsView({
                         >
                           {app.name}
                         </span>
+                        {isCriticalApp(app) && (
+                          <span
+                            className="text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0"
+                            style={{
+                              backgroundColor: "var(--danger-soft)",
+                              color: "var(--danger)",
+                            }}
+                            title={app.riskReason || "高危硬件驱动或系统受保护组件"}
+                          >
+                            高危
+                          </span>
+                        )}
+                        {!isCriticalApp(app) && app.riskLevel === "caution" && (
+                          <span
+                            className="text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0"
+                            style={{
+                              backgroundColor: "var(--warning-soft)",
+                              color: "var(--warning)",
+                            }}
+                            title={app.riskReason || "共享运行库，请谨慎卸载"}
+                          >
+                            谨慎
+                          </span>
+                        )}
                         {app.version && (
                           <span
                             className="text-[11px] tabular-nums shrink-0"

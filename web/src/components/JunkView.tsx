@@ -14,6 +14,7 @@ import {
 import type { CleanJunkResult, JunkItem, ProgressEvent } from "../types";
 import { formatSizeKb } from "../lib/themes";
 import { bridge } from "../lib/bridge";
+import { reconcileJunkSelection } from "../lib/safetyLogic";
 
 interface JunkViewProps {
   items: JunkItem[];
@@ -52,37 +53,13 @@ export function JunkView({
   const prevItemIdsRef = useRef<Set<string>>(new Set(items.map((j) => j.id)));
 
   useEffect(() => {
-    const validIds = new Set(items.map((j) => j.id));
-    if (items.length === 0) {
-      prevItemIdsRef.current = validIds;
-      setSelectedIds(new Set());
-      if (scanning) setLastClean(null);
-      return;
+    if (items.length === 0 && scanning) {
+      setLastClean(null);
     }
-
-    // 仅当出现全新扫描产生的 ID 时重置默认勾选；清理后从原列表移除条目时绝不重新勾选用户已取消的项
-    let hasBrandNewId = false;
-    for (const id of validIds) {
-      if (!prevItemIdsRef.current.has(id)) {
-        hasBrandNewId = true;
-        break;
-      }
-    }
-    prevItemIdsRef.current = validIds;
-
-    if (hasBrandNewId) {
-      const defaults = new Set<string>();
-      for (const j of items) if (j.defaultChecked && j.safetyAllowed) defaults.add(j.id);
-      setSelectedIds(defaults);
-      return;
-    }
-
     setSelectedIds((prev) => {
-      const kept = new Set<string>();
-      for (const id of prev) {
-        if (validIds.has(id)) kept.add(id);
-      }
-      return kept;
+      const { nextSelected, nextKnownIds } = reconcileJunkSelection(prev, prevItemIdsRef.current, items);
+      prevItemIdsRef.current = nextKnownIds;
+      return nextSelected;
     });
   }, [items, scanning]);
 

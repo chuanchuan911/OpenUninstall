@@ -43,6 +43,28 @@ Summary of modifications made to vendored BCUninstaller sources under third_part
      Made LogWriter thread-safe and prevented log write failures from polluting helper
      stdout protocols; added lock protection, Trace-only error logging, and atomic
      temp-file writes to InfoCache.xml.
-  8. source/OculusHelper/Program.cs:
+  8. source/OculusHelper/Program.cs &
+     source/OculusHelper/OculusManager.cs:
      Fixed /uninstall exception handler to return ERROR_FUNCTION_FAILED instead of
-     ERROR_SUCCESS so failed uninstallations are never misreported as successful.
+     ERROR_SUCCESS, replaced wildcard SearchOption.AllDirectories deletion with exact
+     validated canonical-name paths without following reparse points, and routed
+     exceptions to LogWriter instead of stdout.
+  9. source/SteamHelper/SteamUninstaller.cs,
+     source/UninstallTools/Factory/InfoAdders/GenerateSteamHelperStrings.cs &
+     source/UninstallTools/Factory/SteamFactory.cs:
+     Disabled destructive Steam silent uninstall (which killed Steam.exe and called
+     raw Directory.Delete bypassing SafetyGate/rollback); always use official Steam
+     uninstall protocol with bounded timeout, safe non-console stdin checks, and
+     Trace-only diagnostics.
+ 10. source/StoreAppHelper/AppManager.cs:
+     Added bounded 10-minute timeout to PackageManager.RemovePackageAsync and marked
+     framework/resource/core inbox Store packages (WindowsStore, DesktopAppInstaller,
+     VCLibs, UI.Xaml, SecHealthUI, ShellExperienceHost, etc.) as protected.
+ 11. source/UninstallTools/Junk/Finders/Misc/ShortcutJunk.cs,
+     source/UninstallTools/Junk/Finders/Drive/CommonDriveJunkScanner.cs,
+     source/UninstallTools/Junk/Finders/Registry/DebugTracingScanner.cs &
+     source/UninstallTools/Factory/ChocolateyFactory.cs:
+     Enforced exact Steam AppID token-boundary and path-segment prefix matching in
+     ShortcutJunk, skipped reparse points in CommonDriveJunkScanner, opened
+     HKLM\SOFTWARE\Microsoft\Tracing read-only in DebugTracingScanner, and added
+     package-name validation plus bounded async process timeouts to ChocolateyFactory.

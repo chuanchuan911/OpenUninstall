@@ -27,8 +27,43 @@ public static class SafetyGate
     private const uint INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF;
     private const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
     private const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400;
+    internal const uint IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003;
+    internal const uint IO_REPARSE_TAG_SYMLINK = 0xA000000C;
+    internal const uint IO_REPARSE_TAG_APPEXECLINK = 0x8000001B;
     private static readonly IntPtr INVALID_HANDLE_VALUE = new(-1);
     private static readonly Guid FolderIdDownloads = new("374DE290-123F-4565-9164-39C4925E467B");
+
+    public enum ReparseKind
+    {
+        None,
+        SymlinkOrJunction,
+        CloudPlaceholder,
+        AppExecLink,
+        Other
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+    private struct WIN32_FIND_DATAW
+    {
+        public uint dwFileAttributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME ftCreationTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME ftLastAccessTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME ftLastWriteTime;
+        public uint nFileSizeHigh;
+        public uint nFileSizeLow;
+        public uint dwReserved0; // Reparse tag when FILE_ATTRIBUTE_REPARSE_POINT is set
+        public uint dwReserved1;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string cFileName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)]
+        public string cAlternateFileName;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr FindFirstFileW(string lpFileName, out WIN32_FIND_DATAW lpFindFileData);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool FindClose(IntPtr hFindFile);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetFileAttributesW(string lpFileName);
@@ -88,10 +123,12 @@ public static class SafetyGate
         @"\program files\windows photo viewer",
         @"\program files\microsoft\edge",
         @"\program files\microsoft\edgewebview",
+        @"\program files\common files\installshield",
         @"\program files (x86)\windows defender",
         @"\program files (x86)\windows nt",
         @"\program files (x86)\microsoft\edge",
         @"\program files (x86)\microsoft\edgewebview",
+        @"\program files (x86)\common files\installshield",
         @"\programdata\microsoft",
         @"\programdata\package cache"
     };
@@ -104,11 +141,19 @@ public static class SafetyGate
     private static readonly string[] ProtectedRelativeContainers =
     {
         @"\users",
+        @"\users\public",
+        @"\users\public\desktop",
+        @"\users\public\documents",
         @"\program files",
         @"\program files (x86)",
         @"\program files\common files",
+        @"\program files\common files\microsoft shared",
+        @"\program files\installshield installation information",
         @"\program files (x86)\common files",
+        @"\program files (x86)\common files\microsoft shared",
+        @"\program files (x86)\installshield installation information",
         @"\programdata",
+        @"\programdata\microsoft\windows\start menu\programs\startup",
         @"\windows\system32\tasks"
     };
 
@@ -488,6 +533,54 @@ public static class SafetyGate
         }
     }
 
+    internal static ReparseKind ClassifyReparseTag(uint tag)
+    {
+        if (tag is IO_REPARSE_TAG_SYMLINK or IO_REPARSE_TAG_MOUNT_POINT)
+            return ReparseKind.SymlinkOrJunction;
+        if (tag == IO_REPARSE_TAG_APPEXECLINK)
+            return ReparseKind.AppExecLink;
+        // Windows Cloud Files / OneDrive Files On-Demand (IO_REPARSE_TAG_CLOUD = 0x9000001A .. 0x9000F01A)
+        if ((tag & 0xFFFF0FFF) == 0x9000001A)
+            return ReparseKind.CloudPlaceholder;
+        return ReparseKind.Other;
+    }
+
+    public static bool TryGetReparseTag(string path, out uint tag)
+    {
+        tag = 0;
+        if (string.IsNullOrWhiteSpace(path) || IsDriveRoot(path))
+            return false;
+        try
+        {
+            var trimmed = path.Length > 3 ? path.TrimEnd('\\') : path;
+            var hFind = FindFirstFileW(ToWin32ExtendedPath(trimmed), out var data);
+            if (hFind == INVALID_HANDLE_VALUE || hFind == IntPtr.Zero)
+                return false;
+            try
+            {
+                if ((data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0)
+                    return false;
+                tag = data.dwReserved0;
+                return true;
+            }
+            finally
+            {
+                FindClose(hFind);
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static ReparseKind GetReparseKind(string path)
+    {
+        if (!IsReparsePoint(path))
+            return ReparseKind.None;
+        return TryGetReparseTag(path, out var tag) ? ClassifyReparseTag(tag) : ReparseKind.Other;
+    }
+
     private static bool IsReparseWin32Error(int win32Error)
     {
         // ERROR_CANT_ACCESS_FILE (1920), ERROR_CANT_RESOLVE_FILENAME (1921),
@@ -812,7 +905,10 @@ public static class SafetyGate
         @"appdata\local\microsoft", @"appdata\local\packages", @"appdata\local\programs", @"appdata\local\temp",
         @"appdata\roaming\microsoft",
         @"appdata\roaming\microsoft\windows\start menu",
-        @"appdata\roaming\microsoft\windows\start menu\programs"
+        @"appdata\roaming\microsoft\windows\start menu\programs",
+        @"appdata\roaming\microsoft\windows\start menu\programs\startup",
+        @"appdata\roaming\microsoft\windows\start menu\programs\system tools",
+        @"appdata\roaming\microsoft\windows\start menu\programs\accessories"
     };
 
     private static bool IsAnyUserProfileProtectedContainer(string relLower)
@@ -930,17 +1026,21 @@ public static class SafetyGate
                 return true;
         }
 
-        // 保护 OpenUninstall 自身的回收站与备份目录（含符号链接物理目标）
+        // 保护 OpenUninstall 自身的回收站、备份与审计日志目录（含符号链接物理目标）
         var trashRoot = CanonicalizePath(CorePaths.TrashRootDir);
         var trashReal = string.IsNullOrEmpty(trashRoot) ? "" : ResolveFinalPath(trashRoot);
         var backupRoot = CanonicalizePath(CorePaths.BackupRootDir);
         var backupReal = string.IsNullOrEmpty(backupRoot) ? "" : ResolveFinalPath(backupRoot);
+        var logsRoot = CanonicalizePath(CorePaths.LogsDir);
+        var logsReal = string.IsNullOrEmpty(logsRoot) ? "" : ResolveFinalPath(logsRoot);
         var baseData = CanonicalizePath(CorePaths.BaseDataDir);
         var baseDataReal = string.IsNullOrEmpty(baseData) ? "" : ResolveFinalPath(baseData);
         if ((!string.IsNullOrEmpty(trashRoot) && PathHasPrefix(full, trashRoot)) ||
             (!string.IsNullOrEmpty(trashReal) && PathHasPrefix(full, trashReal)) ||
             (!string.IsNullOrEmpty(backupRoot) && PathHasPrefix(full, backupRoot)) ||
             (!string.IsNullOrEmpty(backupReal) && PathHasPrefix(full, backupReal)) ||
+            (!string.IsNullOrEmpty(logsRoot) && PathHasPrefix(full, logsRoot)) ||
+            (!string.IsNullOrEmpty(logsReal) && PathHasPrefix(full, logsReal)) ||
             (!string.IsNullOrEmpty(baseData) && full.Equals(baseData, StringComparison.OrdinalIgnoreCase)) ||
             (!string.IsNullOrEmpty(baseDataReal) && full.Equals(baseDataReal, StringComparison.OrdinalIgnoreCase)))
             return true;
@@ -985,6 +1085,10 @@ public static class SafetyGate
         // 拦截磁盘卷挂载点，防止误卸载挂载分区
         if (IsVolumeMountPoint(full))
             return new SafetyVerdict(false, "磁盘卷挂载点，禁止删除");
+
+        // 拦截 OneDrive / 云端占位重解析点，防止自动清理触发云同步误删用户多端文件
+        if (!inSandbox && GetReparseKind(full) == ReparseKind.CloudPlaceholder)
+            return new SafetyVerdict(false, "OneDrive / 云端占位文件，禁止自动清理以防触发云端同步删除");
 
         // 防蓝屏红线：严禁清理/删除任意内核驱动 (.sys) 文件或包含 .sys 的真实目录（沙箱测试路径除外）
         if (!inSandbox && leafName.EndsWith(".sys", StringComparison.OrdinalIgnoreCase))

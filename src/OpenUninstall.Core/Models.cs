@@ -127,6 +127,7 @@ public sealed record SystemStatusDto
     public string SandboxDir { get; init; } = "";
     public string TrashDir { get; init; } = "";
     public string BackupDir { get; init; } = "";
+    public string LogsDir { get; init; } = "";
 }
 
 public static class CorePaths
@@ -163,6 +164,17 @@ public static class CorePaths
             return !string.IsNullOrWhiteSpace(custom)
                 ? Path.GetFullPath(custom)
                 : Path.Combine(BaseDataDir, "backups");
+        }
+    }
+
+    public static string LogsDir
+    {
+        get
+        {
+            var custom = Environment.GetEnvironmentVariable("OU_LOGS_ROOT");
+            return !string.IsNullOrWhiteSpace(custom)
+                ? Path.GetFullPath(custom)
+                : Path.Combine(BaseDataDir, "logs");
         }
     }
 

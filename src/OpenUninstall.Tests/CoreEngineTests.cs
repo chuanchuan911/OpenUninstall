@@ -1540,4 +1540,301 @@ public class CoreEngineTests
             RollbackTrashService.RemoveDirectorySafe(testDir);
         }
     }
+
+    [Fact]
+    public void SafetyGate_ClassifiesReparseTagsAndProtectsInstallShieldLogsAndStartupContainers()
+    {
+        // 1. 重解析点标签细分：区分符号链接/联接点、AppExecLink 与 OneDrive 云占位标签
+        Assert.Equal(SafetyGate.ReparseKind.SymlinkOrJunction, SafetyGate.ClassifyReparseTag(SafetyGate.IO_REPARSE_TAG_SYMLINK));
+        Assert.Equal(SafetyGate.ReparseKind.SymlinkOrJunction, SafetyGate.ClassifyReparseTag(SafetyGate.IO_REPARSE_TAG_MOUNT_POINT));
+        Assert.Equal(SafetyGate.ReparseKind.AppExecLink, SafetyGate.ClassifyReparseTag(SafetyGate.IO_REPARSE_TAG_APPEXECLINK));
+        Assert.Equal(SafetyGate.ReparseKind.CloudPlaceholder, SafetyGate.ClassifyReparseTag(0x9000001Au));
+        Assert.Equal(SafetyGate.ReparseKind.CloudPlaceholder, SafetyGate.ClassifyReparseTag(0x9000101Au));
+        Assert.Equal(SafetyGate.ReparseKind.CloudPlaceholder, SafetyGate.ClassifyReparseTag(0x9000301Au));
+        Assert.Equal(SafetyGate.ReparseKind.Other, SafetyGate.ClassifyReparseTag(0x80000001u));
+
+        // 在真实 NTFS 目录与联接点上实测 GetReparseKind
+        var testRoot = Path.Combine(SafetyGate.SandboxDir, "reparse_tag_" + Guid.NewGuid().ToString("N")[..8]);
+        var realDir = Path.Combine(testRoot, "real");
+        var juncDir = Path.Combine(testRoot, "junc");
+        Directory.CreateDirectory(realDir);
+        try
+        {
+            Assert.Equal(SafetyGate.ReparseKind.None, SafetyGate.GetReparseKind(realDir));
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{juncDir}\" \"{realDir}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using (var p = System.Diagnostics.Process.Start(psi)!)
+            {
+                p.WaitForExit(5000);
+                Assert.Equal(0, p.ExitCode);
+            }
+            Assert.True(SafetyGate.TryGetReparseTag(juncDir, out var actualTag));
+            Assert.Equal(SafetyGate.IO_REPARSE_TAG_MOUNT_POINT, actualTag);
+            Assert.Equal(SafetyGate.ReparseKind.SymlinkOrJunction, SafetyGate.GetReparseKind(juncDir));
+        }
+        finally
+        {
+            RollbackTrashService.RemoveDirectorySafe(juncDir);
+            RollbackTrashService.RemoveDirectorySafe(testRoot);
+        }
+
+        // 2. 新增共享容器与系统启动目录保护
+        Assert.False(SafetyGate.CheckPath(@"C:\Program Files (x86)\Common Files\InstallShield\Driver\8\Intel 32", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\Program Files\Common Files\InstallShield", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\Program Files (x86)\InstallShield Installation Information", true).Allowed);
+        Assert.True(SafetyGate.CheckPath(@"C:\Program Files (x86)\InstallShield Installation Information\{11111111-2222-3333-4444-555555555555}", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\Users\Public\Desktop", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\Users\OtherUser\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(@"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup", true).Allowed);
+        Assert.False(SafetyGate.CheckPath(CorePaths.LogsDir, true).Allowed);
+        Assert.False(SafetyGate.CheckPath(Path.Combine(CorePaths.LogsDir, "audit.jsonl"), true).Allowed);
+    }
+
+    [Fact]
+    public void BcuEngine_DisablesSteamSilentDestructiveModeAndProtectsCoreStoreAndOculusApps()
+    {
+        // 1. GenerateSteamHelperStrings 绝不可生成破坏性的 SteamHelper.exe uninstall /silent 命令
+        var steamEntry = new ApplicationUninstallerEntry
+        {
+            DisplayName = "Counter-Strike 2",
+            UninstallerKind = UninstallerType.Steam,
+            RatingId = "Steam App 730",
+            UninstallString = "\"D:\\Steam\\steam.exe\" steam://uninstall/730"
+        };
+        var adder = new UninstallTools.Factory.InfoAdders.GenerateSteamHelperStrings();
+        adder.AddMissingInformation(steamEntry);
+        Assert.True(string.IsNullOrEmpty(steamEntry.QuietUninstallString), "Steam must never emit /silent destructive helper command");
+        Assert.DoesNotContain("/silent", steamEntry.UninstallString ?? "", StringComparison.OrdinalIgnoreCase);
+
+        // 2. 核心内置商店包/框架包必须被分类为 critical，Oculus 应用被分类为 caution
+        foreach (var pkg in new[]
+        {
+            "Microsoft.WindowsStore_22409.1401.0.0_x64__8wekyb3d8bbwe",
+            "Microsoft.DesktopAppInstaller_1.24.0.0_x64__8wekyb3d8bbwe",
+            "Microsoft.VCLibs.140.00_14.0.33519.0_x64__8wekyb3d8bbwe",
+            "Microsoft.UI.Xaml.2.8_8.2310.30001.0_x64__8wekyb3d8bbwe",
+            "Microsoft.SecHealthUI_1000.25873.0.0_x64__8wekyb3d8bbwe",
+            "Microsoft.Windows.ShellExperienceHost_10.0.22621.1_neutral_neutral_cw5n1h2txyewy"
+        })
+        {
+            var (lvl, _) = BcuEngineService.ClassifyAppRisk(new ApplicationUninstallerEntry
+            {
+                DisplayName = pkg.Split('_')[0],
+                UninstallerKind = UninstallerType.StoreApp,
+                RatingId = pkg.Split('_')[0],
+                Comment = pkg
+            });
+            Assert.Equal("critical", lvl);
+        }
+
+        var (oculusLvl, _) = BcuEngineService.ClassifyAppRisk(new ApplicationUninstallerEntry
+        {
+            DisplayName = "Beat Saber",
+            UninstallerKind = UninstallerType.Oculus
+        });
+        Assert.Equal("caution", oculusLvl);
+    }
+
+    [Fact]
+    public void RegBackup_DetectsAmbiguousHkcrMergedKeys()
+    {
+        // 非 HKCR 路径永远不误判为歧义合并键
+        Assert.False(RegBackupService.IsAmbiguousHkcrMergedKey(@"HKEY_CURRENT_USER\Software\OpenUninstall\tests\demo"));
+        Assert.False(RegBackupService.IsAmbiguousHkcrMergedKey(@"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\.txt"));
+
+        // 仅存在于单侧 HKCU\Software\Classes 的测试键不应误判为歧义
+        var uniqueProg = "OpenUninstall.RedTeam.SingleSide." + Guid.NewGuid().ToString("N")[..8];
+        var cuKey = $@"HKEY_CURRENT_USER\SOFTWARE\Classes\{uniqueProg}";
+        try
+        {
+            using (var k = RegBackupService.CreateKey(cuKey)!)
+                k.SetValue("", "ok");
+            Assert.False(RegBackupService.IsAmbiguousHkcrMergedKey($@"HKEY_CLASSES_ROOT\{uniqueProg}"));
+        }
+        finally
+        {
+            RegBackupService.DeleteKeyTree(cuKey, allowReal: true);
+        }
+    }
+
+    [Fact]
+    public void CrossProcessMutationGuard_EnforcesExclusiveOwnershipAcrossThreadsAndRecovers()
+    {
+        var mutexName = @"Local\OpenUninstall.TestMutex." + Guid.NewGuid().ToString("N");
+        var acquiredSignal = new ManualResetEventSlim(false);
+        var releaseSignal = new ManualResetEventSlim(false);
+
+        Exception? threadErr = null;
+        var holder = new Thread(() =>
+        {
+            try
+            {
+                using var g = BcuEngineService.CrossProcessMutationGuard.TryAcquire(0, mutexName);
+                Assert.NotNull(g);
+                acquiredSignal.Set();
+                releaseSignal.Wait(TimeSpan.FromSeconds(10));
+            }
+            catch (Exception ex)
+            {
+                threadErr = ex;
+                acquiredSignal.Set();
+            }
+        });
+        holder.Start();
+        Assert.True(acquiredSignal.Wait(TimeSpan.FromSeconds(5)));
+        Assert.Null(threadErr);
+
+        // 另一线程持有锁时必须非阻塞立即拒绝
+        using (var contending = BcuEngineService.CrossProcessMutationGuard.TryAcquire(0, mutexName))
+        {
+            Assert.Null(contending);
+        }
+
+        releaseSignal.Set();
+        holder.Join(TimeSpan.FromSeconds(5));
+        Assert.Null(threadErr);
+
+        // 释放后立即可重新获取
+        using var afterRelease = BcuEngineService.CrossProcessMutationGuard.TryAcquire(0, mutexName);
+        Assert.NotNull(afterRelease);
+    }
+
+    [Fact]
+    public async Task AuditLogService_AppendsValidStructuredJsonlAndCrashLogsConcurrently()
+    {
+        var origLogsEnv = Environment.GetEnvironmentVariable("OU_LOGS_ROOT");
+        var testLogs = Path.Combine(SafetyGate.SandboxDir, "audit_test_" + Guid.NewGuid().ToString("N")[..8]);
+        Environment.SetEnvironmentVariable("OU_LOGS_ROOT", testLogs);
+        try
+        {
+            var tasks = Enumerable.Range(0, 8).Select(i => Task.Run(() =>
+            {
+                AuditLogService.WriteAudit("testAction", new { idx = i, label = $"并发测试-{i}" });
+            })).ToArray();
+            await Task.WhenAll(tasks);
+
+            AuditLogService.WriteCrash("UnitTestCrash", new InvalidOperationException("simulated crash"));
+
+            Assert.True(File.Exists(AuditLogService.AuditFilePath));
+            Assert.True(File.Exists(AuditLogService.CrashFilePath));
+
+            var lines = AuditLogService.ReadRecentAuditLines(20);
+            Assert.Equal(8, lines.Count);
+            foreach (var line in lines)
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(line);
+                Assert.Equal("testAction", doc.RootElement.GetProperty("action").GetString());
+                Assert.True(doc.RootElement.GetProperty("pid").GetInt32() > 0);
+            }
+
+            var crashContent = File.ReadAllText(AuditLogService.CrashFilePath);
+            Assert.Contains("UnitTestCrash", crashContent);
+            Assert.Contains("simulated crash", crashContent);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("OU_LOGS_ROOT", origLogsEnv);
+            RollbackTrashService.RemoveDirectorySafe(testLogs);
+        }
+    }
+
+    [Fact]
+    public void BcuScanners_ShortcutSteamAppIdBoundaryAndCommonDriveSkipsReparsePoints()
+    {
+        // 1. ShortcutJunk 必须按精确数字词边界匹配 Steam AppID，禁止 "73" 误匹配 "730" 或 "1730"
+        Assert.True(UninstallTools.Junk.Finders.Misc.ShortcutJunk.MatchesSteamAppId(
+            "steam://rungameid/73", "73"));
+        Assert.True(UninstallTools.Junk.Finders.Misc.ShortcutJunk.MatchesSteamAppId(
+            "\"C:\\Program Files (x86)\\Steam\\steam.exe\" -applaunch 73 -novid", "73"));
+        Assert.False(UninstallTools.Junk.Finders.Misc.ShortcutJunk.MatchesSteamAppId(
+            "steam://rungameid/730", "73"));
+        Assert.False(UninstallTools.Junk.Finders.Misc.ShortcutJunk.MatchesSteamAppId(
+            "steam://rungameid/173", "73"));
+        Assert.False(UninstallTools.Junk.Finders.Misc.ShortcutJunk.MatchesSteamAppId(
+            "C:\\Tools\\app73\\run.exe", "73"));
+
+        // 2. CommonDriveJunkScanner 递归遍历时必须跳过 NTFS 联接点（ReparsePoint），不得穿透到外部受害目录
+        var root = Path.Combine(SafetyGate.SandboxDir, "bcu_reparse_scan_" + Guid.NewGuid().ToString("N")[..8]);
+        var scanBase = Path.Combine(root, "ScanBase");
+        var victimOutside = Path.Combine(root, "VictimOutside");
+        var realAppDir = Path.Combine(scanBase, "RedTeamPhantomApp");
+        var juncDir = Path.Combine(scanBase, "RedTeamPhantomAppLink");
+        var victimNested = Path.Combine(victimOutside, "RedTeamPhantomApp");
+        Directory.CreateDirectory(realAppDir);
+        Directory.CreateDirectory(victimNested);
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{juncDir}\" \"{victimOutside}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using (var p = System.Diagnostics.Process.Start(psi)!)
+            {
+                p.WaitForExit(5000);
+                Assert.Equal(0, p.ExitCode);
+            }
+
+            var target = new ApplicationUninstallerEntry
+            {
+                DisplayName = "RedTeamPhantomApp",
+                Publisher = "RedTeamLab",
+                InstallLocation = realAppDir
+            };
+            var scanner = new UninstallTools.Junk.Finders.Drive.CommonDriveJunkScanner();
+            var allProp = typeof(UninstallTools.Junk.Finders.JunkCreatorBase)
+                .GetProperty("AllUninstallers", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(allProp);
+            allProp!.SetValue(scanner, new List<ApplicationUninstallerEntry> { target });
+
+            var findMethod = typeof(UninstallTools.Junk.Finders.Drive.CommonDriveJunkScanner)
+                .GetMethod("FindJunkRecursively", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(findMethod);
+
+            var found = ((IEnumerable<UninstallTools.Junk.Containers.FileSystemJunk>)findMethod!.Invoke(
+                scanner,
+                new object[] { new DirectoryInfo(scanBase), target, 0 })!).ToList();
+
+            Assert.Contains(found, j => string.Equals(
+                SafetyGate.CanonicalizePath(j.Path.FullName),
+                SafetyGate.CanonicalizePath(realAppDir),
+                StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(found, j =>
+                SafetyGate.CanonicalizePath(j.Path.FullName).Contains("RedTeamPhantomAppLink", StringComparison.OrdinalIgnoreCase) ||
+                SafetyGate.CanonicalizePath(j.Path.FullName).Contains("VictimOutside", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            RollbackTrashService.RemoveDirectorySafe(juncDir);
+            RollbackTrashService.RemoveDirectorySafe(root);
+        }
+    }
+
+    [Fact]
+    public void BcuEngine_IsSharedOrAncestorOfInstalledApp_DetectsParentAndSameRootWithoutFalseSiblingHit()
+    {
+        var liveRoots = new List<(string RootPath, string AppName)>
+        {
+            (SafetyGate.CanonicalizePath(@"D:\Suite\AppA"), "App A"),
+            (SafetyGate.CanonicalizePath(@"C:\Program Files\Python312"), "Python 3.12")
+        };
+
+        // 命中共享父目录与同目录
+        Assert.True(BcuEngineService.IsSharedOrAncestorOfInstalledApp(
+            SafetyGate.CanonicalizePath(@"D:\Suite"), liveRoots, out var conflict1));
+        Assert.Equal("App A", conflict1);
+
+        Assert.True(BcuEngineService.IsSharedOrAncestorOfInstalledApp(
+            SafetyGate.CanonicalizePath(@"C:\Program Files\Python312"), liveRoots, out var conflict2));
+        Assert.Equal("Python 3.12", conflict2);
+
+        // 不应误伤前缀相似的兄弟目录
+        Assert.False(BcuEngineService.IsSharedOrAncestorOfInstalledApp(
+            SafetyGate.CanonicalizePath(@"D:\Suite\AppA2"), liveRoots, out _));
+        Assert.False(BcuEngineService.IsSharedOrAncestorOfInstalledApp(
+            SafetyGate.CanonicalizePath(@"C:\Program Files\Python312_Old"), liveRoots, out _));
+    }
 }

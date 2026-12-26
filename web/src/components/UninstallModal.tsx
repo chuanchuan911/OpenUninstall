@@ -3,9 +3,12 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Loader2,
   ShieldCheck,
   Sparkles,
+  Terminal,
   X,
   XCircle,
   Zap,
@@ -19,12 +22,14 @@ import type {
 } from "../types";
 import { formatSizeKb } from "../lib/themes";
 import { bridge } from "../lib/bridge";
+import { isCriticalApp, resolveEffectiveUninstallCommand } from "../lib/safetyLogic";
 import { AppIcon } from "./AppIcon";
 
 interface UninstallModalProps {
   apps: AppItem[];
   initialSilent: boolean;
   defaultAutoScanJunk: boolean;
+  isElevated: boolean;
   liveProgress: ProgressEvent | null;
   onClose: () => void;
   onCompleted: () => void;
@@ -37,20 +42,19 @@ export function UninstallModal({
   apps,
   initialSilent,
   defaultAutoScanJunk,
+  isElevated,
   liveProgress,
   onClose,
   onCompleted,
   onToast,
 }: UninstallModalProps) {
-  const criticalApps = useMemo(
-    () => apps.filter((a) => a.isProtected || a.riskLevel === "critical"),
-    [apps]
-  );
+  const criticalApps = useMemo(() => apps.filter((a) => isCriticalApp(a)), [apps]);
   const cautionApps = useMemo(
-    () => apps.filter((a) => !a.isProtected && a.riskLevel === "caution"),
+    () => apps.filter((a) => !isCriticalApp(a) && a.riskLevel === "caution"),
     [apps]
   );
   const [step, setStep] = useState<Step>("confirm");
+  const [showPreflight, setShowPreflight] = useState(() => apps.length <= 2);
   // 高危硬件驱动/系统组件默认关闭静默模式，优先走官方交互向导降低蓝屏/断网风险
   const [silent, setSilent] = useState(() => (criticalApps.length > 0 ? false : initialSilent));
   const [autoScanJunk, setAutoScanJunk] = useState(defaultAutoScanJunk);
@@ -269,9 +273,55 @@ export function UninstallModal({
                 </div>
               )}
 
+              <div className="rounded-xl border overflow-hidden" style={{ borderColor: "var(--hairline)" }}>
+                <button
+                  type="button"
+                  onClick={() => setShowPreflight((v) => !v)}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between text-[12px] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-control)",
+                    color: "var(--ink-secondary)",
+                  }}
+                >
+                  <span className="flex items-center gap-2">
+                    <Terminal className="w-3.5 h-3.5" style={{ color: "var(--ink-muted)" }} />
+                    <span>执行前预检明细（实际命令 / 注册表备份 / 权限）</span>
+                  </span>
+                  {showPreflight ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                </button>
+                {showPreflight && (
+                  <div className="divide-y max-h-[180px] overflow-y-auto px-3.5" style={{ borderColor: "var(--hairline)" }}>
+                    {apps.map((a) => {
+                      const effSilent = criticalApps.length > 0 ? false : silent;
+                      const preview = resolveEffectiveUninstallCommand(a, effSilent, isElevated);
+                      return (
+                        <div key={a.id} className="py-2.5 space-y-1 text-[11px]" style={{ borderColor: "var(--hairline)" }}>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium truncate" style={{ color: "var(--ink-primary)" }}>
+                              {a.name}
+                            </span>
+                            <span className="shrink-0" style={{ color: "var(--ink-muted)" }}>
+                              {preview.modeLabel} · {preview.willBackupReg ? "自动备份注册表" : "无注册表键"}
+                            </span>
+                          </div>
+                          <div className="mono break-all select-text opacity-85" style={{ color: "var(--ink-secondary)" }}>
+                            {preview.command}
+                          </div>
+                          {preview.needsAdminHint && (
+                            <div style={{ color: "var(--warning)" }}>
+                              提示：该应用为系统级安装，当前非管理员模式，若卸载需要权限将弹出 UAC 确认框。
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center gap-2 text-[12px]" style={{ color: "var(--ink-muted)" }}>
                 <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: "var(--success)" }} />
-                <span>卸载前自动无损备份注册表，后续残留清理支持一键回滚还原</span>
+                <span>卸载前自动无损备份注册表，所有执行记录写入本地审计日志（audit.jsonl）</span>
               </div>
             </>
           )}
@@ -398,6 +448,9 @@ export function UninstallModal({
                             <div className="text-[11.5px] mono break-all mt-0.5" style={{ color: "var(--ink-primary)" }}>
                               {j.path}
                               {j.valueName ? ` => ${j.valueName}` : ""}
+                            </div>
+                            <div className="text-[11px] truncate mt-0.5" style={{ color: j.safetyAllowed ? "var(--ink-muted)" : "var(--danger)" }}>
+                              {j.safetyAllowed ? j.detail : `安全闸门已拦截：${j.safetyReason}`}
                             </div>
                           </div>
                         </div>
