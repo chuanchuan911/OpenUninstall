@@ -157,7 +157,7 @@ export function SettingsView({
             <div className="py-3 flex items-center justify-between gap-4" style={{ borderColor: "var(--hairline)" }}>
               <span style={{ color: "var(--ink-muted)" }}>双引擎版本</span>
               <span style={{ color: "var(--ink-primary)" }}>
-                OpenUninstall v{status?.appVersion ?? "2.0.0"} · Bulk Crap Uninstaller {status?.bcuEngineVersion ?? "6.3 (Apache-2.0)"}
+                OpenUninstall v{status?.appVersion ?? "2.0.1"} · Bulk Crap Uninstaller {status?.bcuEngineVersion ?? "6.3 (Apache-2.0)"}
               </span>
             </div>
             <div className="py-3 flex items-center justify-between gap-4" style={{ borderColor: "var(--hairline)" }}>

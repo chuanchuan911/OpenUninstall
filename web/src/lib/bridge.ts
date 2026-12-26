@@ -109,7 +109,7 @@ class NativeBridge {
     if (method === "system.status") {
       return {
         isElevated: false,
-        appVersion: "2.0.0",
+        appVersion: "2.0.1",
         bcuEngineVersion: "6.3 (Apache-2.0)",
         osVersion: "Windows 11 Preview",
         sandboxDir: "C:\\Users\\Dev\\AppData\\Local\\OpenUninstall\\sandbox",

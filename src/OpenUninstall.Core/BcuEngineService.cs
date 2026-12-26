@@ -167,7 +167,7 @@ public sealed class BcuEngineService
         return new SystemStatusDto
         {
             IsElevated = IsElevated(),
-            AppVersion = "2.0.0",
+            AppVersion = "2.0.1",
             BcuEngineVersion = "6.3 (Apache-2.0)",
             OsVersion = Environment.OSVersion.VersionString,
             SandboxDir = SafetyGate.SandboxDir,

@@ -44,7 +44,7 @@ try
     switch (cmd)
     {
         case "version":
-            Console.WriteLine("OpenUninstall 2.0.0 (BCUninstaller 6.3 Engine)");
+            Console.WriteLine("OpenUninstall 2.0.1 (BCUninstaller 6.3 Engine)");
             return 0;
 
         case "list":
@@ -228,7 +228,7 @@ int Fail(string msg, int code)
 
 static void PrintUsage()
 {
-    Console.WriteLine("OpenUninstall 2.0.0 CLI (BCUninstaller 6.3 Engine)");
+    Console.WriteLine("OpenUninstall 2.0.1 CLI (BCUninstaller 6.3 Engine)");
     Console.WriteLine("  oucli list [--search <kw>] [--json]");
     Console.WriteLine("  oucli uninstall --target <name> [--apply] [--allow-real] [--silent|--interactive] [--json]");
     Console.WriteLine("  oucli residue --target <name> [--json]");

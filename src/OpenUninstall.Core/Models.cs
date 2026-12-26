@@ -121,7 +121,7 @@ public sealed record ProgressEventDto
 public sealed record SystemStatusDto
 {
     public bool IsElevated { get; init; }
-    public string AppVersion { get; init; } = "2.0.0";
+    public string AppVersion { get; init; } = "2.0.1";
     public string BcuEngineVersion { get; init; } = "6.3 (Apache-2.0)";
     public string OsVersion { get; init; } = "";
     public string SandboxDir { get; init; } = "";
