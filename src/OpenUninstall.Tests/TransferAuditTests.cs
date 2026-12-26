@@ -1,4 +1,8 @@
 using OpenUninstall.Core;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -32,6 +36,48 @@ public sealed class TransferAuditTests : IDisposable
     private bool Transfer(string source, string dest, bool dir, out string saved, Action<string, string>? checkpoint = null)
         => _cross ? RollbackTrashService.Transfer(source, dest, dir, out saved, checkpoint)
                   : RollbackTrashService.TransferByCopy(source, dest, dir, out saved, checkpoint);
+
+    // Transfer intentionally turns IO failures into a refusal. For a positive test,
+    // preserve the failing phase and native error without logging paths or content.
+    private string RequireTransfer(string from, string to, bool directory)
+    {
+        var thread = Environment.CurrentManagedThreadId;
+        Exception? failure = null;
+        var staged = false;
+        void Observe(object? _, FirstChanceExceptionEventArgs e)
+        {
+            if (Environment.CurrentManagedThreadId == thread &&
+                e.Exception is IOException or UnauthorizedAccessException or NotSupportedException)
+                failure ??= e.Exception;
+        }
+
+        string saved;
+        bool moved;
+        int native;
+        AppDomain.CurrentDomain.FirstChanceException += Observe;
+        try
+        {
+            moved = Transfer(from, to, directory, out saved, (_, _) => staged = true);
+            native = Marshal.GetLastPInvokeError();
+        }
+        finally { AppDomain.CurrentDomain.FirstChanceException -= Observe; }
+
+        if (!moved)
+        {
+            var frames = failure == null ? "" : string.Join(" > ", new StackTrace(failure, true).GetFrames()
+                .Where(f => f.GetMethod()?.DeclaringType?.Assembly == typeof(RollbackTrashService).Assembly)
+                .Select(f => $"{f.GetMethod()?.Name}#{f.GetFileLineNumber()}"));
+            var code = (failure?.InnerException as Win32Exception)?.NativeErrorCode;
+            Assert.Fail($"Transfer refused: staged={staged}, published={saved.Length > 0}, " +
+                $"sourceExists={Path.Exists(from)}, targetExists={Path.Exists(to)}, " +
+                $"error={failure?.GetType().Name}, HRESULT={failure?.HResult:X8}, Win32={code}, " +
+                $"lastPInvoke={native}, frames={frames}");
+        }
+        Assert.True(staged);
+        Assert.Equal(to, saved);
+        Assert.False(Path.Exists(from));
+        return saved;
+    }
 
     [Theory]
     [InlineData(false)]
@@ -94,14 +140,48 @@ public sealed class TransferAuditTests : IDisposable
         var bytes = new byte[131071];
         new Random(91).NextBytes(bytes);
         File.WriteAllBytes(leaf, bytes);
-        var checkpoint = false;
-        Assert.True(Transfer(source, dest, directory, out var saved, (_, _) => checkpoint = true));
-        Assert.True(checkpoint);
-        Assert.False(Path.Exists(source));
-        Assert.Equal(dest, saved);
+        var saved = RequireTransfer(source, dest, directory);
         Assert.Equal(bytes, File.ReadAllBytes(directory ? Path.Combine(saved, "深层", "data.bin") : saved));
-        Assert.True(Transfer(dest, source, directory, out _));
+        RequireTransfer(dest, source, directory);
         Assert.Equal(bytes, File.ReadAllBytes(leaf));
+        Assert.Empty(Directory.GetFileSystemEntries(_other));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NestedDirectoryRoundTripPreservesTimesAndIndexFlags(bool sourceNotIndexed)
+    {
+        var source = Path.Combine(_sourceRoot, "original");
+        var target = Path.Combine(_other, "restore");
+        var paths = new[] { "", "nested", Path.Combine("nested", "data.bin") };
+        Directory.CreateDirectory(Path.Combine(source, paths[1]));
+        var bytes = new byte[131071];
+        new Random(91).NextBytes(bytes);
+        File.WriteAllBytes(Path.Combine(source, paths[2]), bytes);
+        File.SetAttributes(_other, sourceNotIndexed ? FileAttributes.Normal : FileAttributes.NotContentIndexed);
+        var stamp = new DateTime(2022, 3, 4, 5, 6, 7, DateTimeKind.Utc);
+        for (var i = paths.Length - 1; i >= 0; i--)
+        {
+            var path = Path.Combine(source, paths[i]);
+            File.SetAttributes(path, sourceNotIndexed ? FileAttributes.NotContentIndexed : FileAttributes.Normal);
+            FileSystemInfo info = i == paths.Length - 1 ? new FileInfo(path) : new DirectoryInfo(path);
+            info.CreationTimeUtc = stamp.AddTicks(i);
+            info.LastWriteTimeUtc = stamp.AddSeconds(1).AddTicks(i);
+        }
+        var attrs = paths.Select(p => File.GetAttributes(Path.Combine(source, p))).ToArray();
+        foreach (var (from, to) in new[] { (source, target), (target, source) })
+        {
+            RequireTransfer(from, to, true);
+            for (var i = 0; i < paths.Length; i++)
+            {
+                var path = Path.Combine(to, paths[i]);
+                Assert.Equal(attrs[i], File.GetAttributes(path));
+                Assert.Equal(stamp.AddTicks(i), File.GetCreationTimeUtc(path));
+                Assert.Equal(stamp.AddSeconds(1).AddTicks(i), File.GetLastWriteTimeUtc(path));
+            }
+            Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(to, paths[2])));
+        }
         Assert.Empty(Directory.GetFileSystemEntries(_other));
     }
 

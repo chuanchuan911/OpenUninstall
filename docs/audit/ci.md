@@ -37,4 +37,10 @@ git diff --check -- .github docs/audit/ci.md
 
 ## 集成复验
 
-后续把资源校验、15 项验包器反例和三次真实工作进程退出后的恢复检查接入共享步骤。检查器先核对 3 份 YAML、3 个测试项目、8 段 PowerShell 和 2 份 JavaScript。补充渲染及启动测量脚本后合计核对 10 段 PowerShell。另在本地用 actionlint v1.7.9 检查两份工作流，退出 0，无诊断。Windows 本机已运行构建、前端及 .NET 测试，对 ZIP 解压副本跑完 NSIS 和中断恢复。详见[最终验收数据](../../TEST-REPORT.md)。没有推送、上传工件、创建标签或触发远端检查。云端环境仍未验证。
+后续把资源校验、15 项验包器反例和三次真实工作进程退出后的恢复检查接入共享步骤。检查器先核对 3 份 YAML、3 个测试项目、8 段 PowerShell 和 2 份 JavaScript。补充渲染及启动测量脚本后合计核对 10 段 PowerShell。另在本地用 actionlint v1.7.9 检查两份工作流，退出 0，无诊断。Windows 本机已运行构建、前端及 .NET 测试，对 ZIP 解压副本跑完 NSIS 和中断恢复。详见[本地验收数据](../../TEST-REPORT.md)。
+
+## 同步主分支后的托管检查
+
+[首次运行](https://github.com/chuanchuan911/OpenUninstall/actions/runs/51978413966)的构建成功，核心测试 559/560。Windows Server 2025 上的 C → D 目录搬迁在首次移动时返回拒绝，原断言没有提供具体原因。后续为往返测试增加了阶段、错误码和代码位置诊断，并在返回方向同样校验暂存回调、发布路径和源消失。新增两例检查父目录索引属性不同时的内容、属性和时间精度。本机 C → G 和 G → C 两组专项测试各 59/59。托管环境的完整结果按[主分支提交](https://github.com/chuanchuan911/OpenUninstall/actions/workflows/ci.yml?query=branch%3Amain)单独核对。
+
+首次运行还提示部分外部 Action 依赖弃用的 Node 20。核对六个外部 Action 的入口后改用 Node 24 版本，固定到具体提交，检查脚本拒绝浮动引用。主分支运行不触发标签发布。

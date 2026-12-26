@@ -57,6 +57,11 @@ for workflow in (ci, release):
 assert action["runs"]["using"] == "composite"
 steps = action["runs"]["steps"]
 mandatory(steps)
+for group in [steps, *(job["steps"] for workflow in (ci, release) for job in workflow["jobs"].values())]:
+    for step in group:
+        if "uses" in step and step["uses"] != GATE:
+            assert re.fullmatch(r"[\w-]+/[\w-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+assert ci["jobs"]["build-and-test"]["steps"][0]["uses"] == release["jobs"]["build-and-test"]["steps"][0]["uses"]
 sdk, node, pnpm, setup, build, web, tests, package, upload = steps
 assert sdk["with"]["dotnet-version"] == "8.0.x" and node["with"]["node-version"] == "24"
 assert pnpm["with"]["version"] == "11.22.0" and "choco install nsis" in setup["run"]
