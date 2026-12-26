@@ -2,6 +2,8 @@
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
     Modified by OpenUninstall (2026): fall back to current-user PackageManager query when non-elevated; use Package.DisplayName directly and parallelize package metadata extraction; add bounded uninstall wait timeout and protect framework/resource/core system Store packages.
+    Modified by OpenUninstall (2026): revalidate current-user identity and protection at removal and bound asynchronous completion.
+    Modified by OpenUninstall (2026): preserve protected identities on metadata failure and verify removal against the OS.
 */
 
 using System;
@@ -9,13 +11,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Security.Principal;
 using System.Text;
-using System.Threading;
+using System.Threading.Tasks;
 using Windows.ApplicationModel;
-using Windows.Foundation;
 using Windows.Management.Deployment;
-using Klocman;
 using System.Xml;
 
 namespace StoreAppHelper
@@ -24,59 +23,57 @@ namespace StoreAppHelper
     {
         public static void UninstallApp(string fullName)
         {
+            if (string.IsNullOrWhiteSpace(fullName) || IsCriticalInboxStorePackage(fullName.Split('_')[0]))
+                throw new UnauthorizedAccessException("A protected or unidentified Store package cannot be removed.");
+
             var packageManager = new PackageManager();
+            var package = CurrentUserPackages(packageManager)
+                .SingleOrDefault(p => string.Equals(p.Id.FullName, fullName, StringComparison.OrdinalIgnoreCase));
+            if (package == null || package.Status.Disabled || package.Status.NotAvailable || IsProtectedPackage(package))
+                throw new UnauthorizedAccessException("This Store package is protected or not available for the current user.");
 
-            var deploymentOperation = packageManager.RemovePackageAsync(fullName);
-
-            var opCompletedEvent = new ManualResetEvent(false);
-            deploymentOperation.Completed += (info, status) => opCompletedEvent.Set();
-
-            Console.WriteLine($"Uninstalling \"{fullName}\"");
-
-            if (!opCompletedEvent.WaitOne(TimeSpan.FromMinutes(10)))
+            // Use the OS identity from this lookup, never the string provided by the caller.
+            var identity = package.Id.FullName;
+            var removal = packageManager.RemovePackageAsync(identity);
+            try
             {
-                try { deploymentOperation.Cancel(); } catch { }
-                Console.WriteLine(@"Uninstallation timed out");
-                throw new TimeoutException("Store app removal timed out after 10 minutes.");
+                var result = removal.AsTask().WaitAsync(TimeSpan.FromMinutes(10)).GetAwaiter().GetResult();
+                if (result.ExtendedErrorCode != null)
+                    throw new IOException(result.ErrorText, result.ExtendedErrorCode);
+                VerifyRemoved(identity, CurrentUserPackages(packageManager).Select(p => p.Id.FullName));
             }
-
-            // Check the status of the operation
-            switch (deploymentOperation.Status)
+            catch (TimeoutException)
             {
-                case AsyncStatus.Error:
-                    var deploymentResult = deploymentOperation.GetResults();
-                    Console.WriteLine(@"Error code: {0}", deploymentOperation.ErrorCode);
-                    Console.WriteLine(@"Error text: {0}", deploymentResult.ErrorText);
-                    throw new IOException(deploymentResult.ErrorText);
-
-                case AsyncStatus.Canceled:
-                    Console.WriteLine(@"Uninstallation was cancelled");
-                    throw new OperationCanceledException();
-
-                case AsyncStatus.Completed:
-                    Console.WriteLine(@"Uninstallation completed successfully");
-                    return;
-
-                default:
-                    Console.WriteLine(@"Invalid status: {0}", deploymentOperation.Status);
-                    throw new IOException();
+                try { removal.Cancel(); } catch (Exception ex) { Console.Error.WriteLine(ex.Message); }
+                throw;
             }
+        }
+
+        private static void VerifyRemoved(string identity, IEnumerable<string> current)
+        {
+            if (current.Any(name => string.IsNullOrWhiteSpace(name) ||
+                    name.Equals(identity, StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("Could not confirm removal of the Store package for the current user.");
+        }
+
+        private static IEnumerable<Package> CurrentUserPackages(PackageManager manager)
+            => manager.FindPackagesForUserWithPackageTypes(string.Empty, PackageTypes.Main);
+
+        private static bool IsProtectedPackage(Package package)
+        {
+            var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            var path = package.InstalledLocation?.Path;
+            return package.SignatureKind == PackageSignatureKind.System ||
+                   package.IsFramework || package.IsResourcePackage || package.IsBundle ||
+                   string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(windows) ||
+                   path.Equals(windows, StringComparison.OrdinalIgnoreCase) ||
+                   path.StartsWith(windows + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                   IsCriticalInboxStorePackage(package.Id.Name);
         }
 
         public static IEnumerable<App> QueryApps()
         {
-            var packageManager = new PackageManager();
-            IEnumerable<Package> packages;
-            try
-            {
-                var userSecurityId = WindowsIdentity.GetCurrent().User?.Value;
-                packages = packageManager.FindPackagesForUserWithPackageTypes(userSecurityId, PackageTypes.Main).ToList();
-            }
-            catch (UnauthorizedAccessException)
-            {
-                packages = packageManager.FindPackagesForUserWithPackageTypes(string.Empty, PackageTypes.Main).ToList();
-            }
-
+            var packages = CurrentUserPackages(new PackageManager());
             var activePackages = packages
                 .Where(p => !p.Status.Disabled && !p.Status.NotAvailable)
                 .ToList();
@@ -84,8 +81,8 @@ namespace StoreAppHelper
             return activePackages
                 .AsParallel()
                 .WithDegreeOfParallelism(Math.Clamp(Environment.ProcessorCount, 4, 8))
-                .Select(TryCreateAppFromPackage)
-                .Where(r => r != null)
+                .Select(p => TryCreateAppFromPackage(p) ??
+                    new App(p.Id.FullName, p.Id.Name, "", null, p.InstalledLocation?.Path, isProtected: true))
                 .ToList();
         }
 
@@ -98,7 +95,7 @@ namespace StoreAppHelper
                 var installPath = package.InstalledLocation.Path;
                 var externalPath = package.EffectiveLocation.Path.Equals(installPath, StringComparison.OrdinalIgnoreCase) ? null : package.EffectiveLocation.Path;
 
-                var xmlDoc = new XmlDocument();
+                var xmlDoc = new XmlDocument { XmlResolver = null };
                 xmlDoc.LoadXml(manifestContents);
                 // namespaces are mandatory, even if there's a default namespace
                 var nsmgr = new XmlNamespaceManager(xmlDoc.NameTable);
@@ -129,11 +126,7 @@ namespace StoreAppHelper
                                            ?? (externalPath != null ? ExtractDisplayName(externalPath, package.Id.Name, publisherDisplayNameRes) : null);
                 }
 
-                var isCoreSystemPkg =
-                    package.SignatureKind == PackageSignatureKind.System ||
-                    package.IsFramework ||
-                    package.IsResourcePackage ||
-                    IsCriticalInboxStorePackage(package.Id.Name);
+                var isCoreSystemPkg = IsProtectedPackage(package);
 
                 return new App(
                     fullName: package.Id.FullName,
@@ -145,14 +138,14 @@ namespace StoreAppHelper
             }
             catch (SystemException exception)
             {
-                LogWriter.WriteExceptionToLog(exception);
+                Console.Error.WriteLine(exception.Message);
                 return null;
             }
         }
 
         private static bool IsCriticalInboxStorePackage(string packageName)
         {
-            if (string.IsNullOrWhiteSpace(packageName)) return false;
+            if (string.IsNullOrWhiteSpace(packageName)) return true;
             string[] prefixes =
             {
                 "Microsoft.WindowsStore",
@@ -169,6 +162,10 @@ namespace StoreAppHelper
                 "Microsoft.Windows.ShellExperienceHost",
                 "Microsoft.Windows.StartMenuExperienceHost",
                 "Microsoft.Windows.CloudExperienceHost",
+                "Microsoft.Windows.Search",
+                "Microsoft.Windows.Cortana",
+                "Microsoft.Windows.SecHealthUI",
+                "Microsoft.LockApp",
                 "MicrosoftWindows.Client."
             };
             return prefixes.Any(p => packageName.StartsWith(p, StringComparison.OrdinalIgnoreCase));
@@ -190,13 +187,15 @@ namespace StoreAppHelper
             }
             catch (SystemException exception)
             {
-                LogWriter.WriteExceptionToLog(exception);
+                Console.Error.WriteLine(exception.Message);
                 return null;
             }
         }
 
         private static string ExtractDisplayIcon(string appDir, string iconDir)
         {
+            if (Path.IsPathRooted(iconDir) || iconDir.Contains(':') || iconDir.Split('\\', '/').Contains(".."))
+                return null;
             var logo = Path.Combine(appDir, iconDir);
             if (File.Exists(logo))
                 return logo;

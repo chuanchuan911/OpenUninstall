@@ -1,12 +1,15 @@
 ﻿/*
     Copyright (c) 2018 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): propagate provider failures to the requesting thread and bound the provider wait.
+    Modified by OpenUninstall (2026): reject a missing provider batch instead of inventing an empty result.
 */
 
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
+using System.Runtime.ExceptionServices;
 
 namespace UninstallTools.Factory
 {
@@ -14,7 +17,8 @@ namespace UninstallTools.Factory
     {
         private ListGenerationProgress.ListGenerationCallback _callback;
 
-        private bool _cancelled;
+        private volatile bool _cancelled;
+        private ExceptionDispatchInfo _failure;
         private ListGenerationProgress _parentProgress;
 
         private readonly Thread _thread;
@@ -35,8 +39,12 @@ namespace UninstallTools.Factory
                 {
                     _cancelled = true;
                 }
+                catch (Exception ex)
+                {
+                    _failure = ExceptionDispatchInfo.Capture(ex);
+                }
             });
-            _thread.IsBackground = false;
+            _thread.IsBackground = true;
             _thread.Name = "ConcurrentGetUninstallerEntries";
             _thread.Priority = ThreadPriority.Normal;
         }
@@ -90,14 +98,17 @@ namespace UninstallTools.Factory
 
                     _callback = callback;
                 }
-
-                _thread.Join();
             }
-
+            if (!_thread.Join(TimeSpan.FromMinutes(2)))
+            {
+                _cancelled = true;
+                throw new TimeoutException("Timed out waiting for application providers.");
+            }
+            _failure?.Throw();
             if (_cancelled)
                 throw new OperationCanceledException();
 
-            return _threadResults ?? new List<ApplicationUninstallerEntry>();
+            return _threadResults ?? throw new InvalidOperationException("Application providers returned no inventory.");
         }
     }
 }

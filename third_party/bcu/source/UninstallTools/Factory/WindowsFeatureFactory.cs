@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): prevent a timed out WMI worker from keeping the host alive.
 */
 
 using System;
@@ -36,6 +37,7 @@ namespace UninstallTools.Factory
                     error = ex;
                 }
             });
+            t.IsBackground = true;
             t.Start();
 
             t.Join(TimeSpan.FromSeconds(40));

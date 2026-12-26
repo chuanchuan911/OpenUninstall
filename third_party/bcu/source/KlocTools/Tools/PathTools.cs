@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): require unambiguous absolute paths for filesystem ownership comparisons.
 */
 
 using System;
@@ -348,29 +349,51 @@ namespace Klocman.Tools
 
         /// <summary>
         /// Check if subPath is a sub path inside basePath.
-        /// If isFilesystemPath is true then attempt to normalize the path to its absolute form on the filesystem. Set to false for registry and other paths.
+        /// Filesystem comparisons are lexical and require absolute paths. A drive or share root
+        /// cannot establish application ownership. Set to false for registry and other paths.
         /// </summary>
         public static bool SubPathIsInsideBasePath(string basePath, string subPath, bool normalizeFilesystemPath, bool includeExactMatch)
         {
-            if (basePath == null) return false;
+            if (string.IsNullOrEmpty(basePath) || string.IsNullOrEmpty(subPath)) return false;
+            if (normalizeFilesystemPath)
+            {
+                basePath = GetComparisonPath(basePath);
+                subPath = GetComparisonPath(subPath);
+                if (basePath == null || subPath == null || Path.GetDirectoryName(basePath) == null)
+                    return false;
+
+                return subPath.StartsWith(basePath + '\\', StringComparison.OrdinalIgnoreCase)
+                       || includeExactMatch && subPath.Equals(basePath, StringComparison.OrdinalIgnoreCase);
+            }
+
             basePath = NormalizePath(basePath).Replace('\\', '/');
-            if (string.IsNullOrEmpty(basePath)) return false;
-            if (normalizeFilesystemPath)
-            {
-                try { basePath = Path.GetFullPath(basePath).Replace('\\', '/'); }
-                catch (SystemException) { }
-            }
-
-            if (subPath == null) return false;
             subPath = NormalizePath(subPath).Replace('\\', '/');
-            if (string.IsNullOrEmpty(subPath)) return false;
-            if (normalizeFilesystemPath)
-            {
-                try { subPath = Path.GetFullPath(subPath).Replace('\\', '/'); }
-                catch (SystemException) { }
-            }
-
+            if (basePath.Length == 0 || subPath.Length == 0) return false;
             return subPath.StartsWith(basePath + '/', StringComparison.InvariantCultureIgnoreCase) || includeExactMatch && subPath.Equals(basePath, StringComparison.InvariantCultureIgnoreCase);
+        }
+
+        private static readonly char[] InvalidComparisonChars = Path.GetInvalidFileNameChars()
+            .Except(new[] { '\\', '/', ':' }).ToArray();
+
+        private static string GetComparisonPath(string path)
+        {
+            // Unlike NormalizePath, preserve UNC roots and distinct Unicode filenames.
+            path = path.Trim(' ').Replace('/', '\\');
+            if (path.Length >= 2 && path[0] == '"' && path[^1] == '"')
+                path = path[1..^1];
+
+            if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\.\", StringComparison.Ordinal)
+                || path.IndexOfAny(InvalidComparisonChars) >= 0 || path.AsSpan(2).Contains(':'))
+                return null;
+
+            try
+            {
+                return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+            {
+                return null;
+            }
         }
     }
 }

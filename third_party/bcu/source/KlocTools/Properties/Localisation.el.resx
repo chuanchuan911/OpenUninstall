@@ -1,5 +1,6 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
+  <!-- Modified by OpenUninstall (2026), Apache-2.0. Correct the numeric format placeholder. -->
   <!-- 
     Microsoft ResX Schema 
     
@@ -166,7 +167,7 @@
     <value>Χτες</value>
   </data>
   <data name="ToFuzzyTimeSinceString_Hours_Since" xml:space="preserve">
-    <value>{0) ώρες πριν</value>
+    <value>{0} ώρες πριν</value>
   </data>
   <data name="ToFuzzyTimeSinceString_Hours_Single" xml:space="preserve">
     <value>Μία ώρα πριν</value>

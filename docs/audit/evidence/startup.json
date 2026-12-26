@@ -1,0 +1,144 @@
+[
+  {
+    "hostSha256": {
+      "OpenUninstall.dll": "AC85BE61EBEF5A29B062A5DC9D6BF2FBACC4C7F1D53A0C951900F1CC514034B5",
+      "OpenUninstall.exe": "85F7EBE7F923FB278C3112CF7B02B035BA641AFA55CC30C95AE1F86D90B5D3BC"
+    },
+    "delayMs": 500,
+    "samples": [
+      {
+        "pair": 1,
+        "profile": "fresh",
+        "inputIdleMs": 356,
+        "exitMs": 4378
+      },
+      {
+        "pair": 1,
+        "profile": "reuse",
+        "inputIdleMs": 232,
+        "exitMs": 9380
+      },
+      {
+        "pair": 2,
+        "profile": "fresh",
+        "inputIdleMs": 304,
+        "exitMs": 4367
+      },
+      {
+        "pair": 2,
+        "profile": "reuse",
+        "inputIdleMs": 257,
+        "exitMs": 9461
+      },
+      {
+        "pair": 3,
+        "profile": "fresh",
+        "inputIdleMs": 357,
+        "exitMs": 4559
+      },
+      {
+        "pair": 3,
+        "profile": "reuse",
+        "inputIdleMs": 243,
+        "exitMs": 9416
+      },
+      {
+        "pair": 4,
+        "profile": "fresh",
+        "inputIdleMs": 355,
+        "exitMs": 4253
+      },
+      {
+        "pair": 4,
+        "profile": "reuse",
+        "inputIdleMs": 258,
+        "exitMs": 9499
+      },
+      {
+        "pair": 5,
+        "profile": "fresh",
+        "inputIdleMs": 358,
+        "exitMs": 4414
+      },
+      {
+        "pair": 5,
+        "profile": "reuse",
+        "inputIdleMs": 264,
+        "exitMs": 9742
+      }
+    ],
+    "interleaved": false,
+    "sha256": "a719d29e2d4371f65e244ec8ce64ee4bd69e1ec1dac41cb9b10774913c3b89a1"
+  },
+  {
+    "hostSha256": {
+      "OpenUninstall.exe": "85F7EBE7F923FB278C3112CF7B02B035BA641AFA55CC30C95AE1F86D90B5D3BC",
+      "OpenUninstall.dll": "AC85BE61EBEF5A29B062A5DC9D6BF2FBACC4C7F1D53A0C951900F1CC514034B5"
+    },
+    "delayMs": 500,
+    "interleaved": true,
+    "samples": [
+      {
+        "pair": 1,
+        "profile": "fresh",
+        "inputIdleMs": 412,
+        "exitMs": 5239
+      },
+      {
+        "pair": 2,
+        "profile": "fresh",
+        "inputIdleMs": 354,
+        "exitMs": 5634
+      },
+      {
+        "pair": 3,
+        "profile": "fresh",
+        "inputIdleMs": 406,
+        "exitMs": 4392
+      },
+      {
+        "pair": 4,
+        "profile": "fresh",
+        "inputIdleMs": 264,
+        "exitMs": 3670
+      },
+      {
+        "pair": 5,
+        "profile": "fresh",
+        "inputIdleMs": 247,
+        "exitMs": 3804
+      },
+      {
+        "pair": 1,
+        "profile": "reuse",
+        "inputIdleMs": 298,
+        "exitMs": 3967
+      },
+      {
+        "pair": 2,
+        "profile": "reuse",
+        "inputIdleMs": 281,
+        "exitMs": 4171
+      },
+      {
+        "pair": 3,
+        "profile": "reuse",
+        "inputIdleMs": 265,
+        "exitMs": 3906
+      },
+      {
+        "pair": 4,
+        "profile": "reuse",
+        "inputIdleMs": 283,
+        "exitMs": 4115
+      },
+      {
+        "pair": 5,
+        "profile": "reuse",
+        "inputIdleMs": 246,
+        "exitMs": 4152
+      }
+    ],
+    "sha256": "25afb3d62faa4c3ad028c069a2d3f1e843adba4ce2e8411dc5601c1107e50ea0"
+  }
+]

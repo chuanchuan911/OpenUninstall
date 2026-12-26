@@ -1,10 +1,11 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): avoid a modal assertion during backup of unsupported registry types.
 */
 
+using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using Klocman.Extensions;
 using Klocman.Tools;
@@ -17,6 +18,7 @@ namespace UninstallTools.Junk.Containers
         public RegistryValueJunk(string containingKeyPath, string valueName, ApplicationUninstallerEntry application,
             IJunkCreator source) : base(containingKeyPath, application, source)
         {
+            if (valueName?.Contains('\0') == true) throw new ArgumentException("Invalid registry value name", nameof(valueName));
             ValueName = valueName;
         }
 
@@ -48,11 +50,9 @@ namespace UninstallTools.Junk.Containers
                 case RegistryValueKind.DWord:
                 case RegistryValueKind.QWord:
                 case RegistryValueKind.Unknown:
-                default:
-                    Debug.Fail($"Unsupported type {valueKind} of value {ValueName}");
-                    break;
                 case RegistryValueKind.None:
-                    break;
+                default:
+                    throw new NotSupportedException($"Unsupported type {valueKind} of value {ValueName}");
             }
         }
 

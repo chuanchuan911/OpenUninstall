@@ -75,7 +75,7 @@ export const THEMES: ThemeMeta[] = [
 ];
 
 export function normalizeThemeId(raw: string | null | undefined): ThemeId | null {
-  if (!raw) return null;
+  if (typeof raw !== "string" || !raw) return null;
   const key = raw.toLowerCase();
   if (key === "obsidian" || key === "mono" || key === "dark") return "obsidian";
   if (key === "paper" || key === "light") return "paper";

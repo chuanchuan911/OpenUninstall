@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): copy confidence before merging scan results.
 */
 
 using System.IO;
@@ -23,7 +24,16 @@ namespace UninstallTools.Junk.Containers
             Confidence = confidence;
         }
 
-        public ConfidenceCollection Confidence { get; }
+        public ConfidenceCollection Confidence { get; private set; }
+
+        internal JunkResultBase CopyForScan()
+        {
+            var copy = (JunkResultBase)MemberwiseClone();
+            copy.Confidence = new ConfidenceCollection();
+            copy.Confidence.AddRange(Confidence);
+            return copy;
+        }
+
         public IJunkCreator Source { get; }
         public ApplicationUninstallerEntry Application { get; }
 

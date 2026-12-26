@@ -47,6 +47,7 @@ export function SettingsView({
               return (
                 <button
                   key={t.id}
+                  aria-pressed={active}
                   type="button"
                   onClick={() => onSelectTheme(t.id)}
                   className="rounded-2xl border p-3 text-left transition-all cursor-pointer flex flex-col gap-3"
@@ -128,18 +129,18 @@ export function SettingsView({
           <div className="divide-y border-y" style={{ borderColor: "var(--hairline)" }}>
             <SettingToggle
               title="默认使用极速静默卸载"
-              desc="自动附带 MSI / NSIS / Inno / Squirrel 静默参数，减少反复点击卸载向导"
+              desc="优先请求静默模式。实际方式由宿主计划决定，高危组件强制关闭静默。"
               checked={settings.defaultSilent}
               onChange={(v) => onUpdateSettings({ defaultSilent: v })}
             />
             <SettingToggle
               title="卸载完成后自动深度扫残留"
-              desc="主卸载进程及子进程树彻底退出后，自动呈现 BCUninstaller 残留清扫清单"
+              desc="对满足条件的项目扫描残留，清理前仍需复核并确认。"
               checked={settings.autoScanJunk}
               onChange={(v) => onUpdateSettings({ autoScanJunk: v })}
             />
             <SettingToggle
-              title="包含未注册绿色软件全盘扫描"
+              title="扫描未注册的便携软件"
               desc="额外扫描 Program Files 等目录中未登记注册表的便携软件（会略微增加扫描耗时）"
               checked={settings.scanDrives}
               onChange={(v) => onUpdateSettings({ scanDrives: v })}
@@ -157,13 +158,13 @@ export function SettingsView({
             <div className="py-3 flex items-center justify-between gap-4" style={{ borderColor: "var(--hairline)" }}>
               <span style={{ color: "var(--ink-muted)" }}>双引擎版本</span>
               <span style={{ color: "var(--ink-primary)" }}>
-                OpenUninstall v{status?.appVersion ?? "2.0.1"} · Bulk Crap Uninstaller {status?.bcuEngineVersion ?? "6.3 (Apache-2.0)"}
+                {status ? `OpenUninstall v${status.appVersion} · Bulk Crap Uninstaller ${status.bcuEngineVersion}` : "尚未获取桌面宿主信息"}
               </span>
             </div>
             <div className="py-3 flex items-center justify-between gap-4" style={{ borderColor: "var(--hairline)" }}>
               <span style={{ color: "var(--ink-muted)" }}>四重安全护栏</span>
               <span style={{ color: "var(--ink-secondary)" }}>
-                三态 SafetyGate · 拒绝跟随 NTFS 联接点 · 无损注册表快照 · 独立批次 manifest.json 回滚
+                路径检查 · 联接点检查 · 按计划备份注册表 · 按批次记录清理结果
               </span>
             </div>
             {status && (
@@ -204,6 +205,7 @@ function SettingToggle({
       <button
         type="button"
         role="switch"
+        aria-label={title}
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         className="w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center"
@@ -224,11 +226,12 @@ function DirRow({ label, path, onToast }: { label: string; path: string; onToast
       <span className="shrink-0 w-28" style={{ color: "var(--ink-muted)" }}>
         {label}
       </span>
-      <span className="flex-1 mono text-[11.5px] truncate" style={{ color: "var(--ink-secondary)" }}>
+      <span className="flex-1 min-w-0 mono text-[11.5px] break-all select-text" style={{ color: "var(--ink-secondary)" }}>
         {path}
       </span>
       <button
         type="button"
+        aria-label={`打开${label}`}
         onClick={() =>
           bridge
             .openFolder(path)

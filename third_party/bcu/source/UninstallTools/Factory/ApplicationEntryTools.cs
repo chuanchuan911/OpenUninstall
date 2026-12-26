@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): match provider identities by source and scope, require directory boundaries for orphan evidence.
 */
 
 using System;
@@ -13,6 +14,29 @@ namespace UninstallTools.Factory
 {
     public static class ApplicationEntryTools
     {
+        internal static bool IsProvider(ApplicationUninstallerEntry entry) =>
+            entry.UninstallerKind is UninstallerType.Steam or UninstallerType.StoreApp or UninstallerType.Oculus
+                or UninstallerType.Chocolatey or UninstallerType.WindowsFeature or UninstallerType.WindowsUpdate ||
+            entry.UninstallerKind == UninstallerType.PowerShell && string.IsNullOrEmpty(entry.RegistryPath) &&
+            (entry.RatingId == "Scoop" || entry.RatingId?.StartsWith("Scoop ", StringComparison.Ordinal) == true);
+
+        internal static bool IsInventoryOnly(ApplicationUninstallerEntry entry) =>
+            entry.UninstallerKind == UninstallerType.Oculus ||
+            entry.UninstallerKind == UninstallerType.StoreApp && (entry.IsProtected || entry.SystemComponent) ||
+            entry.IsProtected && IsProvider(entry);
+
+        internal static bool InDirectory(string file, string directory)
+        {
+            if (string.IsNullOrEmpty(file) || string.IsNullOrEmpty(directory) ||
+                !Path.IsPathFullyQualified(file) || !Path.IsPathFullyQualified(directory)) return false;
+            try
+            {
+                var parent = Path.GetFullPath(directory).TrimEnd('\\', '/');
+                return parent.Length > 2 && Path.GetFullPath(file).StartsWith(parent + "\\", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (SystemException) { return false; }
+        }
+
         /// <summary>
         /// Try to figure out if base uninstaller entry and other entry are pointing to the same application.
         /// Minimum score changes how similar the applications have to be (best use small values, higher is harder)
@@ -31,7 +55,25 @@ namespace UninstallTools.Factory
         /// </summary>
         public static int AreEntriesRelated(ApplicationUninstallerEntry baseEntry, ApplicationUninstallerEntry otherEntry)
         {
-            if (PathTools.PathsEqual(baseEntry.InstallLocation, otherEntry.InstallLocation))
+            if (IsProvider(baseEntry) || IsProvider(otherEntry))
+            {
+                if (baseEntry.UninstallerKind != otherEntry.UninstallerKind ||
+                    !IsProvider(baseEntry) || !IsProvider(otherEntry)) return -1;
+                var id = baseEntry.UninstallerKind == UninstallerType.StoreApp ? baseEntry.Comment : baseEntry.RatingId;
+                var otherId = otherEntry.UninstallerKind == UninstallerType.StoreApp ? otherEntry.Comment : otherEntry.RatingId;
+                if (string.IsNullOrWhiteSpace(id) || !string.Equals(id, otherId, StringComparison.OrdinalIgnoreCase)) return -1;
+                if (baseEntry.UninstallerKind == UninstallerType.Steam && !SteamFactory.TryGetAppId(id, out _)) return -1;
+                if (baseEntry.UninstallerKind is UninstallerType.Oculus or UninstallerType.PowerShell &&
+                    !string.Equals(baseEntry.InstallLocation, otherEntry.InstallLocation, StringComparison.OrdinalIgnoreCase))
+                    return -1;
+                return 100;
+            }
+            if (!string.IsNullOrEmpty(baseEntry.RegistryPath) && !string.IsNullOrEmpty(otherEntry.RegistryPath))
+                return string.Equals(baseEntry.RegistryPath, otherEntry.RegistryPath, StringComparison.OrdinalIgnoreCase) ? 100 : -1;
+            if (baseEntry.BundleProviderKey != Guid.Empty && otherEntry.BundleProviderKey != Guid.Empty &&
+                baseEntry.BundleProviderKey != otherEntry.BundleProviderKey) return -1;
+            if (!string.IsNullOrEmpty(baseEntry.InstallLocation) &&
+                PathTools.PathsEqual(baseEntry.InstallLocation, otherEntry.InstallLocation))
                 return 100;
 
             if (!string.IsNullOrEmpty(baseEntry.UninstallString))
@@ -41,15 +83,17 @@ namespace UninstallTools.Factory
 
                 if (otherEntry.IsOrphaned 
                     && !string.IsNullOrEmpty(otherEntry.InstallLocation) 
-                    && baseEntry.UninstallString.Contains(otherEntry.InstallLocation, StringComparison.InvariantCultureIgnoreCase))
+                    && InDirectory(baseEntry.UninstallerFullFilename, otherEntry.InstallLocation))
                     return 100;
             }
 
             if (otherEntry.IsOrphaned 
                 && !string.IsNullOrEmpty(baseEntry.UninstallerLocation) && !string.IsNullOrEmpty(otherEntry.InstallLocation)
-                && baseEntry.UninstallerLocation.StartsWith(otherEntry.InstallLocation, StringComparison.InvariantCultureIgnoreCase))
+                && InDirectory(baseEntry.UninstallerLocation, otherEntry.InstallLocation))
                 return 100;
             
+            if (otherEntry.IsOrphaned && !string.IsNullOrEmpty(baseEntry.InstallLocation)) return -1;
+
             var score = 0;
 
             if(!string.IsNullOrEmpty(baseEntry.RatingId) && !string.IsNullOrEmpty(otherEntry.RatingId))

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.18362.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Platforms>x64;AnyCPU</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <IsPackable>false</IsPackable>
+    <DefineConstants>$(DefineConstants);PROVIDER_HELPERS</DefineConstants>
+    <Bcu>..\..\third_party\bcu\source</Bcu>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <ProjectReference Include="$(Bcu)\UninstallTools\UninstallTools.csproj" />
+    <ProjectReference Include="$(Bcu)\SteamHelper\SteamHelper.csproj" />
+    <ProjectReference Include="$(Bcu)\StoreAppHelper\StoreAppHelper.csproj" />
+    <ProjectReference Include="$(Bcu)\OculusHelper\OculusHelper.csproj" />
+    <Compile Include="..\OpenUninstall.Tests\BcuProviderAuditTests.cs" Link="BcuProviderAuditTests.cs" />
+  </ItemGroup>
+</Project>

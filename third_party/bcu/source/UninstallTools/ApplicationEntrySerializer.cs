@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): avoid invoking ignored properties with persistent side effects during XML sanitization.
 */
 
 using System;
@@ -20,7 +21,7 @@ namespace UninstallTools
     {
         private static readonly PropertyInfo[] SanitizableProperties = typeof(ApplicationUninstallerEntry)
             .GetProperties(BindingFlags.Instance | BindingFlags.Public)
-            .Where(x => x.CanRead && x.CanWrite && x.GetIndexParameters().Length == 0 &&
+            .Where(x => x.CanRead && x.CanWrite && !x.IsDefined(typeof(XmlIgnoreAttribute)) && x.GetIndexParameters().Length == 0 &&
                         (x.PropertyType == typeof(string) || x.PropertyType == typeof(string[])))
             .ToArray();
         private static readonly MethodInfo MemberwiseCloneMethod = typeof(object)

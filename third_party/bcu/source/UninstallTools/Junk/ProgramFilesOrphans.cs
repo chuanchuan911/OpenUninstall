@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): inspect bounded leaf directories only and skip shared trees and reparse points.
 */
 
 using System;
@@ -9,7 +10,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Klocman.Extensions;
-using Klocman.Tools;
 using UninstallTools.Junk.Confidence;
 using UninstallTools.Junk.Containers;
 using UninstallTools.Properties;
@@ -33,109 +33,71 @@ namespace UninstallTools.Junk
         {
             var output = new List<FileSystemJunk>();
 
-            foreach (var kvp in _programFilesDirectories)
-                FindJunkRecursively(output, kvp, 0);
-
+            foreach (var root in _programFilesDirectories)
+            {
+                if (!JunkPath.IsLocalTree(root)) continue;
+                var remaining = 4096;
+                Inspect(root, 0, ref remaining, output);
+            }
             return output;
         }
 
-        private void FindJunkRecursively(ICollection<FileSystemJunk> returnList, DirectoryInfo parentDirectory, int level)
+        private void Inspect(DirectoryInfo parent, int level, ref int remaining, List<FileSystemJunk> output)
         {
             try
             {
-                if ((parentDirectory.Attributes & FileAttributes.System) == FileAttributes.System)
-                    return;
-
-                var subDirectories = parentDirectory.GetDirectories();
-
-                foreach (var subDirectory in subDirectories)
+                foreach (var dir in parent.EnumerateDirectories())
                 {
-                    if (UninstallToolsGlobalConfig.IsSystemDirectory(subDirectory) || UninstallToolsGlobalConfig.IsKnownFolder(subDirectory))
+                    if (--remaining < 0) return;
+                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                        UninstallToolsGlobalConfig.IsSystemDirectory(dir) || JunkPath.IsProtected(dir.FullName) ||
+                        JunkPath.OverlapsNormalizedLocations(dir.FullName, _otherInstallLocations) ||
+                        dir.Name.ContainsAny(_otherNames, StringComparison.OrdinalIgnoreCase) ||
+                        dir.Name.ContainsAny(_otherPublishers, StringComparison.OrdinalIgnoreCase) ||
+                        dir.Name.ContainsAny(UninstallToolsGlobalConfig.QuestionableDirectoryNames, StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    if (subDirectory.FullName.ContainsAny(_otherInstallLocations, StringComparison.CurrentCultureIgnoreCase))
-                        continue;
-
-                    var questionableDirName = subDirectory.Name.ContainsAny(UninstallToolsGlobalConfig.QuestionableDirectoryNames, StringComparison.CurrentCultureIgnoreCase);
-
-                    var nameIsUsed = subDirectory.Name.ContainsAny(_otherNames, StringComparison.CurrentCultureIgnoreCase);
-
-                    var allFiles = subDirectory.GetFiles("*", SearchOption.AllDirectories);
-                    var allFilesContainExe = allFiles.Any(x => WindowsTools.IsExectuable(x.Extension, false, true));
-                    var immediateFiles = subDirectory.GetFiles("*", SearchOption.TopDirectoryOnly);
-
-                    ConfidenceRecord resultRecord;
-
-                    if (immediateFiles.Any())
+                    // A partial walk cannot prove emptiness. Never suggest a parent tree, executable or data file.
+                    var children = dir.EnumerateFileSystemInfos().Take(257).ToArray();
+                    if (children.Length == 0)
                     {
-                        // No executables, MAYBE safe to remove
-                        // Executables present, bad idea to remove
-                        resultRecord = allFilesContainExe ? ConfidenceRecords.ExecutablesArePresent : ConfidenceRecords.FilesArePresent;
+                        var node = new FileSystemJunk(dir, null, this);
+                        node.Confidence.Add(ConfidenceRecords.IsEmptyFolder);
+                        output.Add(node);
                     }
-                    else if (!allFiles.Any())
-                    {
-                        // Empty folder, safe to remove
-                        resultRecord = ConfidenceRecords.IsEmptyFolder;
-                    }
-                    else
-                    {
-                        // This folder is empty, but insides contain stuff
-                        resultRecord = allFilesContainExe ? ConfidenceRecords.ExecutablesArePresent : ConfidenceRecords.FilesArePresent;
-
-                        if (level < 1 && !questionableDirName && !nameIsUsed)
-                        {
-                            FindJunkRecursively(returnList, subDirectory, level + 1);
-                        }
-                    }
-
-                    if (resultRecord == null) continue;
-
-                    var newNode = new FileSystemJunk(subDirectory, null, this);
-                    newNode.Confidence.Add(resultRecord);
-
-                    if (subDirectory.Name.ContainsAny(_otherPublishers, StringComparison.CurrentCultureIgnoreCase))
-                        newNode.Confidence.Add(ConfidenceRecords.PublisherIsStillUsed);
-
-                    if (nameIsUsed)
-                        newNode.Confidence.Add(ConfidenceRecords.ProgramNameIsStillUsed);
-
-                    if (questionableDirName)
-                        newNode.Confidence.Add(ConfidenceRecords.QuestionableDirectoryName);
-
-                    if (allFiles.Length > 100)
-                        newNode.Confidence.Add(ConfidenceRecords.ManyFilesArePresent);
-
-                    // Remove 2 points for every sublevel
-                    newNode.Confidence.Add(level * -2);
-
-                    if (!subDirectory.GetDirectories().Any())
-                        newNode.Confidence.Add(ConfidenceRecords.FolderHasNoSubdirectories);
-
-                    returnList.Add(newNode);
+                    else if (level == 0 && remaining > 0 && children.Length <= 256 &&
+                             children.All(item => item is DirectoryInfo && (item.Attributes & FileAttributes.ReparsePoint) == 0))
+                        Inspect(dir, level + 1, ref remaining, output);
                 }
             }
-            catch (Exception ex)
+            catch (SystemException ex)
             {
-                if (Debugger.IsAttached) throw;
-                Trace.WriteLine($"Crash while scanning for {CategoryName} junk: {ex}");
+                Trace.WriteLine($"Error while scanning for {CategoryName} junk: {ex}");
             }
         }
 
         public void Setup(ICollection<ApplicationUninstallerEntry> allUninstallers)
         {
-            _programFilesDirectories = UninstallToolsGlobalConfig.GetProgramFilesDirectories(true);
+            // Validate custom roots before any existence check. Avoid probing remote paths or invoking a debug dialog.
+            var applicationData = new[] { Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolder.CommonApplicationData };
+            _programFilesDirectories = UninstallToolsGlobalConfig.GetAllProgramFiles()
+                .Concat(applicationData.Select(folder => Path.Combine(
+                    Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify), "Programs")))
+                .Select(JunkPath.Normalize).Where(path => path != null).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(path => new DirectoryInfo(path)).ToList();
 
             var applicationUninstallerEntries = allUninstallers as IList<ApplicationUninstallerEntry> ?? allUninstallers.ToList();
 
             _otherInstallLocations =
-                applicationUninstallerEntries.SelectMany(x => new[] { x.InstallLocation, x.UninstallerLocation })
-                    .Where(x => x.IsNotEmpty()).Distinct().ToArray();
+                applicationUninstallerEntries.SelectMany(JunkPath.Locations).Select(JunkPath.Normalize)
+                    .Where(path => path != null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
             _otherPublishers =
-                applicationUninstallerEntries.Select(x => x.PublisherTrimmed).Where(x => x != null && x.Length > 3)
+                applicationUninstallerEntries.Select(x => x.PublisherTrimmed).Where(x => x != null && x.Length >= 2)
                     .Distinct().ToArray();
             _otherNames =
-                applicationUninstallerEntries.Select(x => x.DisplayNameTrimmed).Where(x => x != null && x.Length > 3)
+                applicationUninstallerEntries.Select(x => x.DisplayNameTrimmed).Where(x => x != null && x.Length >= 2)
                     .Distinct().ToArray();
         }
 

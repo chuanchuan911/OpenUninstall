@@ -1,13 +1,13 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): use exact normalized names, version boundaries and publisher ownership.
 */
 
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Klocman.Tools;
-using UninstallTools.Junk.Containers;
+using System.IO;
 
 namespace UninstallTools.Junk.Confidence
 {
@@ -18,122 +18,67 @@ namespace UninstallTools.Junk.Confidence
             return GenerateConfidence(itemName, null, 0, applicationUninstallerEntry);
         }
 
-        internal static IEnumerable<ConfidenceRecord> GenerateConfidence(string itemName, string itemParentPath, int level, ApplicationUninstallerEntry applicationUninstallerEntry)
-        {
-            var matchResult = MatchStringToProductName(applicationUninstallerEntry, itemName);
-
-            return GenerateConfidence(itemName, matchResult, itemParentPath, level, applicationUninstallerEntry);
-        }
-
-        internal static IEnumerable<ConfidenceRecord> GenerateConfidence(string itemName, int similarityToEntry, string itemParentPath, int level,
+        internal static IEnumerable<ConfidenceRecord> GenerateConfidence(string itemName, string itemParentPath, int level,
             ApplicationUninstallerEntry applicationUninstallerEntry)
         {
-            if (similarityToEntry < 0)
+            if (MatchStringToProductName(applicationUninstallerEntry, itemName) < 0)
                 yield break;
 
-            yield return similarityToEntry < 2
-                ? ConfidenceRecords.ProductNamePerfectMatch
-                : ConfidenceRecords.ProductNameDodgyMatch;
-
-            // Base rating according to path depth. 0 is best
-            yield return new ConfidenceRecord(2 - Math.Abs(level) * 2);
-
+            yield return ConfidenceRecords.ProductNamePerfectMatch;
             if (ItemNameEqualsCompanyName(applicationUninstallerEntry, itemName))
                 yield return ConfidenceRecords.ItemNameEqualsCompanyName;
 
             if (level > 0)
             {
-                if (applicationUninstallerEntry.PublisherTrimmed.ToLowerInvariant()
-                    .Contains(PathTools.GetName(itemParentPath).Replace('_', ' ').ToLowerInvariant()))
-                    yield return ConfidenceRecords.CompanyNameMatch;
+                var publisher = Normalize(applicationUninstallerEntry.PublisherTrimmed);
+                if (publisher.Length > 0)
+                    yield return Same(publisher, Normalize(Path.GetFileName(itemParentPath)))
+                        ? ConfidenceRecords.CompanyNameMatch
+                        : ConfidenceRecords.CompanyNameDidNotMatch;
             }
 
             if (UninstallToolsGlobalConfig.IsKnownFolder(itemParentPath))
                 yield return ConfidenceRecords.DirectlyInsideKnownFolder;
         }
 
-        /// <summary>
-        /// -1 if match failed, 0 if string matched perfectly, higher if match was worse
-        /// </summary>
-        internal static int MatchStringToProductName(ApplicationUninstallerEntry applicationUninstallerEntry, string str)
+        private static string Normalize(string text) => (text ?? "").Replace('_', ' ').Trim();
+        private static bool Same(string left, string right) => left.Equals(right, StringComparison.OrdinalIgnoreCase);
+
+        // Strip only a separate numeric version. DisplayNameTrimmed also drops "Helper", "CE" and product digits.
+        internal static int MatchStringToProductName(ApplicationUninstallerEntry entry, string str)
         {
-            var productName = applicationUninstallerEntry.DisplayNameTrimmed.ToLowerInvariant();
-            str = str.Replace('_', ' ').ToLowerInvariant().Trim();
-            var lowestLength = Math.Min(productName.Length, str.Length);
+            var name = Normalize(str);
+            if (name.Length < 2 || (name.Length <= 4 && !name.Any(c => c is >= '\u3400' and <= '\u9fff')) ||
+                !name.Any(char.IsLetter)) return -1;
 
-            // Don't match short strings
-            if (lowestLength <= 4)
-                return -1;
-
-            var result = Sift4.SimplestDistance(productName, str, 1);
-
-            // Strings match perfectly
-            if (result <= 1)
-                return result;
-
-            // If the product name contains company name, try trimming it and testing again
-            var publisher = applicationUninstallerEntry.PublisherTrimmed.ToLower();
-            if (publisher.Length > 4 && productName.Contains(publisher))
+            var product = Normalize(entry.DisplayName);
+            var publisher = Normalize(entry.PublisherTrimmed);
+            if (Same(product, name)) return 0;
+            if (Same(publisher, name)) return -1;
+            var lastSpace = product.LastIndexOf(' ');
+            if (lastSpace > 0)
             {
-                var trimmedProductName = productName.Replace(publisher, "").Trim();
-                if (trimmedProductName.Length <= 4)
-                    return -1;
-
-                var trimmedResult = Sift4.SimplestDistance(trimmedProductName, str, 1);
-
-                if (trimmedResult <= 1)
-                    return trimmedResult;
+                var suffix = product[(lastSpace + 1)..];
+                if (suffix.StartsWith('v') || suffix.StartsWith('V')) suffix = suffix[1..];
+                if (suffix.Split('.').All(x => x.Length > 0 && x.All(char.IsAsciiDigit)))
+                    product = product[..lastSpace].TrimEnd();
             }
 
-            var dirToName = str.Contains(productName);
-            var nameToDir = productName.Contains(str);
-
-            if (dirToName || nameToDir)
-                return 2;
-
-            // Hard cut-off if the difference is more than a third of the checked name
-            if (result < lowestLength / 3)
-                return result;
-
-            return -1;
+            if (Same(product, name)) return 0;
+            return publisher.Length >= 2 && Same(product, publisher + " " + name) ? 0 : -1;
         }
 
-        // Check if name is the same as publisher, could be "Adobe AIR" getting matched to a folder "Adobe"
-        internal static bool ItemNameEqualsCompanyName(ApplicationUninstallerEntry applicationUninstallerEntry, string itemName)
+        internal static bool ItemNameEqualsCompanyName(ApplicationUninstallerEntry entry, string itemName) =>
+            Same(Normalize(entry.PublisherTrimmed), Normalize(itemName));
+
+        internal static bool HasOtherOwner(ApplicationUninstallerEntry target, IEnumerable<ApplicationUninstallerEntry> entries,
+            string name, string parent = null)
         {
-            var publisher = applicationUninstallerEntry.PublisherTrimmed.ToLowerInvariant();
-            itemName = itemName.ToLowerInvariant();
-            return !publisher.Equals(applicationUninstallerEntry.DisplayNameTrimmed.ToLowerInvariant()) && publisher.Contains(itemName);
-        }
-
-        /// <summary>
-        /// Check if there are any similar names that match DisplayNameTrimmed, and if there are then add negative confidence to names other than the best match.
-        /// This is to avoid e.g. `AppX Extended` matching junk entries from `AppX`
-        /// </summary>
-        internal static void TestForSimilarNames(ApplicationUninstallerEntry thisUninstaller, IEnumerable<ApplicationUninstallerEntry> otherUninstallers,
-            ICollection<KeyValuePair<JunkResultBase, string>> createdJunk)
-        {
-            if (createdJunk.Count == 0) return;
-
-            var thisDisplayName = thisUninstaller.DisplayNameTrimmed;
-
-            // Check if any of the other apps match any of the entries, as long as the app names don't contain this app's name
-            var otherFiltered = otherUninstallers.Where(x => x != thisUninstaller && !x.DisplayNameTrimmed.Contains(thisDisplayName)).ToList();
-            var matchingWithOther = createdJunk.Where(x => otherFiltered.Any(y => y.DisplayNameTrimmed.Contains(x.Value)));
-
-            if (createdJunk.Count >= 2)
-            {
-                // Check for folders with similar names like `AppX Extended` and `AppX` and give confidence penalty to every one other than the best match
-                matchingWithOther = matchingWithOther
-                    .Concat(createdJunk
-                        .Where(x => x.Value.Contains(thisDisplayName) || thisDisplayName.Contains(x.Value))
-                        .OrderBy(x => Sift4.SimplestDistance(x.Value, thisDisplayName, 100))
-                        .Skip(1))
-                    .Distinct();
-            }
-
-            foreach (var sketchyJunk in matchingWithOther)
-                sketchyJunk.Key.Confidence.Add(ConfidenceRecords.UsedBySimilarNamedApp);
+            var folder = Normalize(parent);
+            return entries.Any(x => x != target &&
+                (MatchStringToProductName(x, name) >= 0 || ItemNameEqualsCompanyName(x, name)) &&
+                (folder.Length == 0 || !Same(folder, Normalize(target.PublisherTrimmed)) ||
+                 string.IsNullOrWhiteSpace(x.PublisherTrimmed) || Same(folder, Normalize(x.PublisherTrimmed))));
         }
     }
 }

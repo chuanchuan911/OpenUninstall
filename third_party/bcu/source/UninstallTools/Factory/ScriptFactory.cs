@@ -1,6 +1,8 @@
 /*
     Copyright (c) 2018 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): exclude the persistent custom note setter from script inventory reflection.
+    Modified by OpenUninstall (2026): report missing helpers and failed script inventory queries.
 */
 
 using System;
@@ -21,13 +23,12 @@ namespace UninstallTools.Factory
         //private static readonly PropertyInfo[] SystemIconProps;
         
         private static string HelperPath { get; } = Path.Combine(UninstallToolsGlobalConfig.AssemblyLocation, @"ScriptHelper.exe");
-        private static bool IsHelperAvailable() => File.Exists(HelperPath);
 
         static ScriptFactory()
         {
             EntryProps = typeof(ApplicationUninstallerEntry)
                 .GetProperties(BindingFlags.Instance | BindingFlags.Public)
-                .Where(p => p.CanWrite && p.PropertyType == typeof(string))
+                .Where(p => p.CanWrite && p.PropertyType == typeof(string) && p.Name != nameof(ApplicationUninstallerEntry.CustomNote))
                 .ToArray();
 
             // SystemIconProps = typeof(SystemIcons)
@@ -39,12 +40,8 @@ namespace UninstallTools.Factory
         public IList<ApplicationUninstallerEntry> GetUninstallerEntries(
             ListGenerationProgress.ListGenerationCallback progressCallback)
         {
-            var results = new List<ApplicationUninstallerEntry>();
-            if (!IsHelperAvailable()) return results;
-
+            var results = new InventoryResult();
             var result = FactoryTools.StartHelperAndReadOutput(HelperPath, "list");
-
-            if (string.IsNullOrEmpty(result)) return results;
 
             var dataSets = FactoryTools.ExtractAppDataSetsFromHelperOutput(result);
 
@@ -85,6 +82,7 @@ namespace UninstallTools.Factory
                 results.Add(entry);
             }
 
+            results.CheckHelperOutput(result);
             return results;
         }
 

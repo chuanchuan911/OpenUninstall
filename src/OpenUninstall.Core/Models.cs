@@ -2,6 +2,24 @@ using System.Text.Json.Serialization;
 
 namespace OpenUninstall.Core;
 
+/// <summary>The same resolved operation is used for confirmation and execution.</summary>
+public sealed record UninstallPlanDto
+{
+    public string Command { get; init; } = "";
+    public string ModeLabel { get; init; } = "";
+    public bool WillBackupReg { get; init; }
+    public bool NeedsAdminHint { get; init; }
+    public bool Allowed { get; init; }
+    public string Reason { get; init; } = "";
+    public string Token { get; init; } = "";
+    internal bool UseTrash { get; init; }
+    internal string TreeObservation { get; init; } = "";
+    internal bool Silent { get; init; }
+    internal string Executable { get; init; } = "";
+    internal string ExecutableObservation { get; init; } = "";
+    internal string Arguments { get; init; } = "";
+}
+
 public sealed record AppItemDto
 {
     public required string Id { get; init; }
@@ -29,6 +47,8 @@ public sealed record AppItemDto
     public string CertPublisher { get; init; } = "";
     public bool? CertValid { get; init; }
     public string IconUrl { get; init; } = "";
+    public UninstallPlanDto StandardPlan { get; init; } = new();
+    public UninstallPlanDto SilentPlan { get; init; } = new();
 }
 
 public sealed record JunkItemDto
@@ -49,6 +69,8 @@ public sealed record JunkItemDto
     public bool SafetyAllowed { get; init; }
     public string SafetyReason { get; init; } = "";
     public bool DefaultChecked { get; init; }
+    internal string Observation { get; init; } = "";
+    internal bool RequiresDriveScan { get; init; }
 }
 
 public sealed record SafetyVerdict(bool Allowed, string Reason);
@@ -59,7 +81,8 @@ public sealed record UninstallAppResultDto
     public required string AppName { get; init; }
     public bool Ok { get; init; }
     public bool TimedOut { get; init; }
-    public int ExitCode { get; init; }
+    public bool ExecutionUncertain { get; init; }
+    public int ExitCode { get; init; } = -1;
     public string BackupPath { get; init; } = "";
     public string Error { get; init; } = "";
 }
@@ -99,6 +122,7 @@ public sealed record RecoveryItemDto
 
 public sealed record RestoreResultDto
 {
+    public bool Busy { get; init; }
     public bool Ok { get; init; }
     public bool DryRun { get; init; }
     public int Restored { get; init; }
@@ -191,7 +215,10 @@ public static class CorePaths
         var invalid = Path.GetInvalidFileNameChars();
         var chars = name.Select(c => invalid.Contains(c) || char.IsControl(c) ? '_' : c).ToArray();
         var cleaned = new string(chars).Trim().TrimEnd('.', ' ');
-        if (cleaned.Length > 60) cleaned = cleaned[..60].TrimEnd('.', ' ');
+        // The same spelling must round-trip through NTFS and the UTF-8 recovery journal.
+        if (cleaned.Length > 60)
+            cleaned = cleaned[..(char.IsHighSurrogate(cleaned[59]) ? 59 : 60)].TrimEnd('.', ' ');
+        cleaned = string.Concat(cleaned.EnumerateRunes().Select(rune => rune.ToString()));
         if (string.IsNullOrWhiteSpace(cleaned)) return "item";
         // 避免 Windows 保留设备名（如 CON / NUL / AUX / COM1，含 CON.regbak.json 也会被 Win32 当作设备句柄）
         var stem = cleaned.Split('.')[0];

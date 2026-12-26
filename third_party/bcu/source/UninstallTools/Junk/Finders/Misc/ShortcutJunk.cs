@@ -2,6 +2,8 @@
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
     Modified by OpenUninstall (2026): enforce exact Steam AppID token boundary matching and path-segment prefix matching, and remove Debug.Fail dialogs.
+    Modified by OpenUninstall (2026): bound link traversal, require private targets and parse the Steam launch operand.
+    Modified by OpenUninstall (2026): leave startup links to the scanner that checks their original identity.
 */
 
 using System;
@@ -9,7 +11,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using Klocman.Extensions;
 using Klocman.Native;
 using Klocman.Tools;
 using UninstallTools.Junk.Confidence;
@@ -33,7 +34,16 @@ namespace UninstallTools.Junk.Finders.Misc
         {
             try
             {
-                return Directory.GetFiles(WindowsTools.GetEnvironmentPath(directory), "*.lnk", option);
+                var root = new DirectoryInfo(WindowsTools.GetEnvironmentPath(directory));
+                if (!JunkPath.IsLocalTree(root)) return Array.Empty<string>();
+                return root.EnumerateFileSystemInfos("*", new EnumerationOptions
+                {
+                    RecurseSubdirectories = option == SearchOption.AllDirectories,
+                    MaxRecursionDepth = 8,
+                    IgnoreInaccessible = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System
+                }).Take(8192).OfType<FileInfo>().Where(file => file.Extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase))
+                    .Take(2048).Select(x => x.FullName).ToArray();
             }
             catch (Exception ex)
             {
@@ -44,18 +54,25 @@ namespace UninstallTools.Junk.Finders.Misc
 
         private static List<Shortcut> GetShortcuts()
         {
-            var syspath = WindowsTools.GetEnvironmentPath(CSIDL.CSIDL_WINDOWS);
-
-            var results = new List<Shortcut>();
-            foreach (var linkFilename in
-                GetLnkFilesSafe(CSIDL.CSIDL_PROGRAMS, SearchOption.AllDirectories)
+            var files = GetLnkFilesSafe(CSIDL.CSIDL_PROGRAMS, SearchOption.AllDirectories)
                 .Concat(GetLnkFilesSafe(CSIDL.CSIDL_COMMON_PROGRAMS, SearchOption.AllDirectories))
                 .Concat(GetLnkFilesSafe(CSIDL.CSIDL_DESKTOPDIRECTORY, SearchOption.TopDirectoryOnly))
-                .Concat(GetLnkFilesSafe(CSIDL.CSIDL_COMMON_DESKTOPDIRECTORY, SearchOption.TopDirectoryOnly))
-                .Distinct())
+                .Concat(GetLnkFilesSafe(CSIDL.CSIDL_COMMON_DESKTOPDIRECTORY, SearchOption.TopDirectoryOnly));
+            return ResolveShortcuts(files, WindowsTools.GetEnvironmentPath(CSIDL.CSIDL_STARTUP),
+                WindowsTools.GetEnvironmentPath(CSIDL.CSIDL_COMMON_STARTUP));
+        }
+
+        private static List<Shortcut> ResolveShortcuts(IEnumerable<string> files, string startup, string commonStartup)
+        {
+            var results = new List<Shortcut>();
+            if (JunkPath.Normalize(startup) == null || JunkPath.Normalize(commonStartup) == null) return results;
+            var syspath = WindowsTools.GetEnvironmentPath(CSIDL.CSIDL_WINDOWS);
+            foreach (var linkFilename in files.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 try
                 {
+                    if (JunkPath.Within(startup, linkFilename) || JunkPath.Within(commonStartup, linkFilename))
+                        continue;
                     var target = WindowsTools.ResolveShortcut(linkFilename);
 
                     if (string.IsNullOrEmpty(target) ||
@@ -78,112 +95,48 @@ namespace UninstallTools.Junk.Finders.Misc
 
         public override IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
         {
-            var results = new List<FileSystemJunk>();
+            var steamId = target.RatingId ?? target.RegistryKeyName;
+            const string prefix = "Steam App ";
+            if (steamId?.StartsWith(prefix, StringComparison.Ordinal) == true)
+                steamId = steamId[prefix.Length..];
 
-            if (!string.IsNullOrEmpty(target.InstallLocation))
+            foreach (var link in _links)
             {
-                results.AddRange(GetLinksPointingToLocation(entry => entry.InstallLocation, target)
-                    .DoForEach(x => x.Confidence.Add(ConfidenceRecords.ExplicitConnection)));
-            }
-
-            if (target.UninstallerKind == UninstallerType.Steam)
-            {
-                results.AddRange(GetLinksPointingToSteamApp(target));
-            }
-            else
-            {
-                if (!string.IsNullOrEmpty(target.UninstallerFullFilename))
-                {
-                    results.AddRange(GetLinksPointingToLocation(entry => entry.UninstallerFullFilename, target)
-                        .DoForEach(x => x.Confidence.Add(ConfidenceRecords.ExplicitConnection)));
-                }
-
-                if (!string.IsNullOrEmpty(target.UninstallerLocation))
-                {
-                    var exceptUninstallerShortcut = GetLinksPointingToLocation(entry => entry.UninstallerLocation, target)
-                        .Where(possibleResult => results.All(result => !PathTools.PathsEqual(result.Path, possibleResult.Path)))
-                        .ToList();
-
-                    results.AddRange(exceptUninstallerShortcut);
-                }
-            }
-
-            // Remove shortcuts that we aren't sure about
-            foreach (var junkNode in results.ToList())
-            {
-                var name = Path.GetFileNameWithoutExtension(junkNode.Path.Name);
-                junkNode.Confidence.AddRange(ConfidenceGenerators.GenerateConfidence(name, target));
-
-                if (junkNode.Confidence.IsEmpty)
-                    results.Remove(junkNode);
-            }
-
-            return results;
-        }
-
-        /// <summary>
-        /// Avoids marking all steam application shortcuts as junk (they use same exe path as uninstall commands)
-        /// </summary>
-        private IEnumerable<FileSystemJunk> GetLinksPointingToSteamApp(ApplicationUninstallerEntry target)
-        {
-            Debug.Assert(target.UninstallerKind == UninstallerType.Steam);
-
-            var appId = System.Text.RegularExpressions.Regex.Replace(target.RatingId ?? target.RegistryKeyName ?? string.Empty, @"[^0-9]", "");
-
-            if (!string.IsNullOrEmpty(appId))
-            {
-                foreach (var source in _links)
-                {
-                    if (MatchesSteamAppId(source.LinkTarget, appId))
-                    {
-                        var result = CreateJunkNode(source, target);
-                        yield return result;
-                    }
-                }
-            }
-            else
-            {
-                Trace.WriteLine("Steam app has an invalid RegistryKeyName, it should contain its ID. Actual value: " + target.RegistryKeyName);
+                var isSteam = target.UninstallerKind == UninstallerType.Steam && MatchesSteamAppId(link.LinkTarget, steamId);
+                if (!isSteam && !OwnsPath(target, link.LinkTarget)) continue;
+                var node = new FileSystemJunk(new FileInfo(link.LinkFilename), target, this);
+                node.Confidence.Add(ConfidenceRecords.ExplicitConnection);
+                yield return node;
             }
         }
 
         public static bool MatchesSteamAppId(string linkTarget, string appId)
         {
-            if (string.IsNullOrWhiteSpace(linkTarget) || string.IsNullOrWhiteSpace(appId))
+            if (string.IsNullOrWhiteSpace(linkTarget) || string.IsNullOrEmpty(appId) ||
+                !appId.All(char.IsAsciiDigit) || !uint.TryParse(appId, out var id) || id == 0)
                 return false;
 
-            if (!linkTarget.Contains("steam", StringComparison.OrdinalIgnoreCase))
-                return false;
+            var command = linkTarget.Trim();
+            if (command.StartsWith("steam://", StringComparison.OrdinalIgnoreCase))
+            {
+                var route = command.Split('?', '#')[0].TrimEnd('/');
+                return route.Equals("steam://rungameid/" + appId, StringComparison.OrdinalIgnoreCase) ||
+                       route.Equals("steam://run/" + appId, StringComparison.OrdinalIgnoreCase);
+            }
 
-            return System.Text.RegularExpressions.Regex.IsMatch(
-                linkTarget,
-                $@"(?:^|[^0-9]){System.Text.RegularExpressions.Regex.Escape(appId)}(?:$|[^0-9])");
+            var quoted = command.StartsWith('"');
+            var end = quoted ? command.IndexOf('"', 1) : command.IndexOfAny(new[] { ' ', '\t' });
+            if (end <= 0 || (quoted && (end + 1 >= command.Length || !char.IsWhiteSpace(command[end + 1]))))
+                return false;
+            var executable = command[(quoted ? 1 : 0)..end];
+            if (!string.Equals(Path.GetFileName(executable), "steam.exe", StringComparison.OrdinalIgnoreCase)) return false;
+
+            var args = command[(end + 1)..].Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            return args.Length >= 2 && args[0].Equals("-applaunch", StringComparison.OrdinalIgnoreCase) &&
+                   args[1] == appId && !args.Skip(2).Contains("-applaunch", StringComparer.OrdinalIgnoreCase);
         }
 
         public override string CategoryName => Localisation.Junk_Shortcut_GroupName;
-
-        private FileSystemJunk CreateJunkNode(Shortcut source, ApplicationUninstallerEntry entry)
-        {
-            return new FileSystemJunk(new FileInfo(source.LinkFilename), entry, this);
-        }
-
-        private IEnumerable<FileSystemJunk> GetLinksPointingToLocation(
-            Func<ApplicationUninstallerEntry, string> targetSelector, ApplicationUninstallerEntry entry)
-        {
-            var target = targetSelector(entry);
-            var targetIsSafe = !GetOtherUninstallers(entry).Any(x => PathTools.PathsEqual(targetSelector(x), target));
-
-            foreach (var source in _links)
-            {
-                if (PathTools.SubPathIsInsideBasePath(target, source.LinkTarget, true, true))
-                {
-                    var result = CreateJunkNode(source, entry);
-                    if (!targetIsSafe)
-                        result.Confidence.Add(ConfidenceRecords.DirectoryStillUsed);
-                    yield return result;
-                }
-            }
-        }
 
         private sealed class Shortcut
         {

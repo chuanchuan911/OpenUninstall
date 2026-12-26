@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): honor protected inventory, bound waits, classify failures and never adopt unrelated processes.
 */
 
 using System;
@@ -46,14 +47,14 @@ namespace UninstallTools.Uninstaller
         private readonly Dictionary<string, PerfCounterEntry> _perfCounterBuffer = new();
 
         private bool _canRetry = true;
-        private SkipCurrentLevel _skipLevel = SkipCurrentLevel.None;
+        private volatile SkipCurrentLevel _skipLevel = SkipCurrentLevel.None;
         private Thread _worker;
 
         public BulkUninstallEntry(ApplicationUninstallerEntry uninstallerEntry, bool isSilentPossible,
             UninstallStatus startingStatus)
         {
             CurrentStatus = startingStatus;
-            IsSilentPossible = isSilentPossible;
+            IsSilentPossible = isSilentPossible && uninstallerEntry.UninstallerKind != UninstallerType.Steam;
             UninstallerEntry = uninstallerEntry;
         }
 
@@ -97,7 +98,9 @@ namespace UninstallTools.Uninstaller
 
         public void Reset()
         {
-            //bug handle already running
+            if (IsRunning) return;
+            _skipLevel = SkipCurrentLevel.None;
+            _canRetry = true;
             CurrentError = null;
             CurrentStatus = UninstallStatus.Waiting;
             Finished = false;
@@ -113,41 +116,49 @@ namespace UninstallTools.Uninstaller
                 if (Finished || IsRunning || CurrentStatus != UninstallStatus.Waiting)
                     return;
 
-                if (UninstallerEntry.IsRegistered && !UninstallerEntry.RegKeyStillExists())
+                if (ApplicationEntryTools.IsInventoryOnly(UninstallerEntry) ||
+                    UninstallerEntry.IsProtected && !options.Owner.Configuration.IgnoreProtection)
                 {
-                    CurrentStatus = UninstallStatus.Completed;
+                    CurrentStatus = UninstallStatus.Protected;
+                    if (UninstallerEntry.UninstallerKind == UninstallerType.Oculus)
+                        CurrentError = new NotSupportedException(OculusFactory.ManualRemovalMessage);
+                    Finished = true;
+                    return;
+                }
+                if (!options.Simulate && UninstallerEntry.IsRegistered && !UninstallerEntry.RegKeyStillExists())
+                {
+                    CurrentStatus = UninstallStatus.Invalid;
                     Finished = true;
                     return;
                 }
 
-                if (UninstallerEntry.UninstallerKind == UninstallerType.Msiexec)
-                {
-                    var uninstallString = IsSilentPossible && UninstallerEntry.QuietUninstallPossible
-                        ? UninstallerEntry.QuietUninstallString
-                        : UninstallerEntry.UninstallString;
-
-                    // Always reenumerate products in case any were uninstalled
-                    if (ApplicationEntryTools.PathPointsToMsiExec(uninstallString) &&
-                        MsiTools.MsiEnumProducts().All(g => !g.Equals(UninstallerEntry.BundleProviderKey)))
-                    {
-                        CurrentStatus = UninstallStatus.Completed;
-                        Finished = true;
-                        return;
-                    }
-                }
-
-                CurrentStatus = UninstallStatus.Uninstalling;
-
                 try
                 {
+                    if (!options.Simulate && UninstallerEntry.UninstallerKind == UninstallerType.Msiexec)
+                    {
+                        var uninstallString = IsSilentPossible && UninstallerEntry.QuietUninstallPossible
+                            ? UninstallerEntry.QuietUninstallString
+                            : UninstallerEntry.UninstallString;
+
+                        // Always reenumerate products in case any were uninstalled
+                        if (UninstallerEntry.BundleProviderKey != Guid.Empty && ApplicationEntryTools.PathPointsToMsiExec(uninstallString) &&
+                            MsiTools.MsiEnumProducts().All(g => !g.Equals(UninstallerEntry.BundleProviderKey)))
+                        {
+                            CurrentStatus = UninstallStatus.Invalid;
+                            Finished = true;
+                            return;
+                        }
+                    }
+
+                    CurrentStatus = UninstallStatus.Uninstalling;
                     _worker = new Thread(UninstallThread) { Name = "RunBulkUninstall_Worker", IsBackground = false };
                     _worker.Start(options);
                 }
-                catch
+                catch (Exception ex)
                 {
+                    CurrentError = ex;
                     CurrentStatus = UninstallStatus.Failed;
                     Finished = true;
-                    throw;
                 }
             }
         }
@@ -159,8 +170,12 @@ namespace UninstallTools.Uninstaller
                 if (Finished)
                     return;
 
-                if (!IsRunning && CurrentStatus == UninstallStatus.Waiting)
+                if (!IsRunning && CurrentStatus is UninstallStatus.Waiting or UninstallStatus.Paused)
+                {
                     CurrentStatus = UninstallStatus.Skipped;
+                    Finished = true;
+                    return;
+                }
 
                 // Do not allow skipping of Msiexec uninstallers because they will hold up the rest of Msiexec uninstallers in the task
                 if (CurrentStatus == UninstallStatus.Uninstalling &&
@@ -287,16 +302,20 @@ namespace UninstallTools.Uninstaller
 
             Exception error = null;
             var retry = false;
+            CurrentError = null;
             try
             {
-                var processSnapshot = Process.GetProcesses().Select(x => x.Id).ToArray();
+                var provider = ApplicationEntryTools.IsProvider(UninstallerEntry);
+                var quiet = options.PreferQuiet && UninstallerEntry.QuietUninstallPossible &&
+                            UninstallerEntry.UninstallerKind != UninstallerType.Steam;
 
                 using (var uninstaller = UninstallerEntry.RunUninstaller(options.PreferQuiet, options.Simulate, _canRetry))
                 {
-                    // Can be null during simulation
-                    if (uninstaller == null) return;
+                    if (options.Simulate) return;
+                    if (uninstaller == null) throw new IOException("Missing uninstaller process.");
+                    var elapsed = Stopwatch.StartNew();
 
-                    if (options.PreferQuiet && UninstallerEntry.QuietUninstallPossible)
+                    if (quiet)
                     {
                         try
                         {
@@ -308,8 +327,7 @@ namespace UninstallTools.Uninstaller
                         }
                     }
 
-                    var checkCounters = options.PreferQuiet && options.AutoKillStuckQuiet &&
-                                        UninstallerEntry.QuietUninstallPossible;
+                    var checkCounters = !provider && quiet && options.AutoKillStuckQuiet;
 
                     var watchedProcesses = new List<Process> { uninstaller };
                     int[] previousWatchedProcessIds = { };
@@ -321,36 +339,26 @@ namespace UninstallTools.Uninstaller
                         if (_skipLevel == SkipCurrentLevel.Skip)
                             break;
 
-                        foreach (var watchedProcess in watchedProcesses.ToList())
-                            watchedProcesses.AddRange(watchedProcess.GetChildProcesses());
+                        if (elapsed.Elapsed >= UninstallManager.MaxProcessWait)
+                            throw new TimeoutException(Localisation.UninstallError_UninstallerTimedOut);
 
-                        if (UninstallerEntry.UninstallerKind == UninstallerType.Msiexec)
+                        // A provider owns its completion protocol. Steam may intentionally stay open.
+                        // Never adopt arbitrary MSI sessions or processes that merely mention an install path.
+                        if (!provider)
                         {
-                            foreach (var watchedProcess in Process.GetProcessesByName("msiexec"))
+                            foreach (var watchedProcess in watchedProcesses.ToList())
                                 watchedProcesses.AddRange(watchedProcess.GetChildProcesses());
+                            watchedProcesses = CleanupDeadProcesses(watchedProcesses).ToList();
                         }
 
-                        watchedProcesses = CleanupDeadProcesses(watchedProcesses, processSnapshot).ToList();
-
-                        // Check if we are done, or if there are some proceses left that we missed.
-                        // We are done when the entry process and all of its spawns exit.
-                        if (watchedProcesses.Count == 0)
-                        {
-                            if (string.IsNullOrEmpty(UninstallerEntry.InstallLocation))
-                                break;
-
-                            FindAndAddProcessesToWatch(watchedProcesses, processSnapshot);
-
-                            if (watchedProcesses.Count == 0)
-                                break;
-                        }
+                        if (uninstaller.HasExited && (provider || watchedProcesses.Count == 0)) break;
 
                         // Only try to automate first try. If it fails, don't try to automate 
                         // the rerun in case user or app itself can resolve the issue.
-                        if (IsSilentPossible && UninstallToolsGlobalConfig.UseQuietUninstallDaemon && _canRetry)
+                        if (!provider && quiet && IsSilentPossible && UninstallToolsGlobalConfig.UseQuietUninstallDaemon && _canRetry)
                         {
                             // There is no point in trying to automatize command line interface programs, or our own helpers
-                            if (!UninstallerEntry.QuietUninstallerIsCLI() && !UninstallerEntry.QuietUninstallString
+                            if (!UninstallerEntry.QuietUninstallerIsCLI() && UninstallerEntry.QuietUninstallString != null && !UninstallerEntry.QuietUninstallString
                                 .Contains(UninstallToolsGlobalConfig.AppLocation, StringComparison.OrdinalIgnoreCase))
                             {
                                 var processIds = SafeGetProcessIds(watchedProcesses).ToArray();
@@ -384,9 +392,6 @@ namespace UninstallTools.Uninstaller
                         // Kill the uninstaller (and children) if user told us to or if it was idle for too long
                         if (_skipLevel == SkipCurrentLevel.Terminate)
                         {
-                            if (UninstallerEntry.UninstallerKind == UninstallerType.Msiexec)
-                                watchedProcesses.AddRange(Process.GetProcessesByName("Msiexec"));
-
                             KillProcesses(watchedProcesses);
                             break;
                         }
@@ -394,62 +399,13 @@ namespace UninstallTools.Uninstaller
 
                     if (_skipLevel == SkipCurrentLevel.None)
                     {
-                        var exitVar = uninstaller.ExitCode;
-                        if (exitVar != 0)
+                        var code = uninstaller.ExitCode;
+                        var status = ClassifyExit(UninstallerEntry.UninstallerKind, code);
+                        if (status == UninstallStatus.Skipped) _skipLevel = SkipCurrentLevel.Skip;
+                        else if (status == UninstallStatus.Failed)
                         {
-                            if (UninstallerEntry.UninstallerKind == UninstallerType.Msiexec &&
-                                exitVar == 1602)
-                            {
-                                // 1602 ERROR_INSTALL_USEREXIT - The user has cancelled the installation.
-                                _skipLevel = SkipCurrentLevel.Skip;
-                            }
-                            else if (UninstallerEntry.UninstallerKind == UninstallerType.Nsis &&
-                                     (exitVar == 1 || exitVar == 2))
-                            {
-                                // 1 - Installation aborted by user (cancel button)
-                                // 2 - Installation aborted by script (often after user clicks cancel)
-                                _skipLevel = SkipCurrentLevel.Skip;
-                            }
-                            else if (UninstallerEntry.UninstallerKind == UninstallerType.Nsis &&
-                                     exitVar == 1627)
-                            {
-                                // Nsis OK return code
-                            }
-                            else if (UninstallerEntry.UninstallerKind == UninstallerType.SimpleDelete &&
-                                     exitVar == 1)
-                            {
-                                // 1 - Installation aborted by user (cancel button)
-                                _skipLevel = SkipCurrentLevel.Skip;
-                            }
-                            else if (exitVar == -1073741510)
-                            {
-                                /* 3221225786 / 0xC000013A / -1073741510 
-                                    The application terminated as a result of a CTRL+C. 
-                                    Indicates that the application has been terminated either by user's 
-                                    keyboard input CTRL+C or CTRL+Break or closing command prompt window. */
-                                _skipLevel = SkipCurrentLevel.Terminate;
-                            }
-                            else
-                            {
-                                switch (exitVar)
-                                {
-                                    case 2:
-                                        throw new Exception("The system cannot find the file specified. Indicates that the file can not be found in specified location.");
-                                    case 3:
-                                        throw new Exception("The system cannot find the path specified. Indicates that the specified path can not be found.");
-                                    case 5:
-                                        throw new Exception("Access is denied. Indicates that user has no access right to specified resource.");
-                                    case 9009:
-                                        throw new Exception("Program is not recognized as an internal or external command, operable program or batch file.");
-                                    case -2147024846:
-                                        throw new Exception("0x80070032 - This app is part of Windows and cannot be uninstalled on a per-user basis.");
-
-                                    default:
-                                        if (options.RetryFailedQuiet || (UninstallerEntry.UninstallerKind == UninstallerType.Nsis && !options.PreferQuiet))
-                                            retry = true;
-                                        throw new IOException(Localisation.UninstallError_UninstallerReturnedCode + exitVar);
-                                }
-                            }
+                            retry = !provider && quiet && options.RetryFailedQuiet && code is not (5 or 1460);
+                            throw new IOException(Localisation.UninstallError_UninstallerReturnedCode + code);
                         }
                     }
                 }
@@ -539,32 +495,20 @@ namespace UninstallTools.Uninstaller
             }).Where(x => x >= 0);
         }
 
-        private void FindAndAddProcessesToWatch(ICollection<Process> watchedProcesses, int[] runningProcessIds)
+        internal static UninstallStatus ClassifyExit(UninstallerType type, int code)
         {
-            var candidates = Process.GetProcesses().Where(x => !runningProcessIds.Contains(x.Id));
-            foreach (var process in candidates)
-            {
-                try
-                {
-                    if (process.MainModule!.FileName!.Contains(
-                            UninstallerEntry.InstallLocation, StringComparison.InvariantCultureIgnoreCase) ||
-                        process.GetCommandLine().Contains(
-                            UninstallerEntry.InstallLocation, StringComparison.InvariantCultureIgnoreCase))
-                    {
-                        watchedProcesses.Add(process);
-                    }
-                }
-                catch
-                {
-                    // Ignore permission and access errors
-                }
-            }
+            if (code == 0 || type == UninstallerType.Msiexec && code is 1641 or 3010)
+                return UninstallStatus.Completed;
+            if (code is 1223 or -1073741510 || type == UninstallerType.Msiexec && code == 1602 ||
+                type == UninstallerType.Nsis && code is 1 or 2)
+                return UninstallStatus.Skipped;
+            return UninstallStatus.Failed;
         }
 
         /// <summary>
         /// Remove duplicate, dead, and blacklisted processes
         /// </summary>
-        private static IEnumerable<Process> CleanupDeadProcesses(IEnumerable<Process> watchedProcesses, int[] runningProcessIds)
+        private static IEnumerable<Process> CleanupDeadProcesses(IEnumerable<Process> watchedProcesses)
         {
             return watchedProcesses.DistinctBy(x => x.Id).Where(p =>
             {
@@ -587,7 +531,7 @@ namespace UninstallTools.Uninstaller
                     return false;
                 }
 
-                return !runningProcessIds.Contains(p.Id);
+                return true;
             });
         }
 

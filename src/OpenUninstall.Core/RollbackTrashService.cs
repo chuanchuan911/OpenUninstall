@@ -6,7 +6,7 @@ namespace OpenUninstall.Core;
 /// 独立批次回收站与 manifest.json 一键回滚服务：
 /// 文件/目录/注册表键/单注册表值均纳入统一批次清单，安全删除且支持无覆写冲突检测与防软链逃逸的完整还原。
 /// </summary>
-public static class RollbackTrashService
+public static partial class RollbackTrashService
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -16,6 +16,9 @@ public static class RollbackTrashService
 
     public sealed class ManifestEntry
     {
+        public string State { get; set; } = "saved";
+        public string PayloadHash { get; set; } = "";
+        public string EntryHash { get; set; } = "";
         public string Kind { get; set; } = ""; // dir / file / regKey / regValue
         public string OriginalPath { get; set; } = "";
         public string SavedPath { get; set; } = "";
@@ -26,6 +29,7 @@ public static class RollbackTrashService
     public sealed class TrashManifest
     {
         public int Format { get; set; } = 1;
+        public bool Complete { get; set; }
         public string Created { get; set; } = "";
         public string TargetName { get; set; } = "";
         public string TrashDir { get; set; } = "";
@@ -36,12 +40,12 @@ public static class RollbackTrashService
     {
         var root = CorePaths.TrashRootDir;
         Directory.CreateDirectory(root);
-        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-        var safe = CorePaths.SanitizeFileName(targetName);
-        var candidate = Path.Combine(root, $"{stamp}_{safe}");
-        var seq = 1;
-        while (Directory.Exists(candidate))
-            candidate = Path.Combine(root, $"{stamp}_{safe}_{seq++}");
+        if (SafetyGate.IsReparsePoint(root) || !SafetyGate.TryResolveFinalPath(root, out var actualRoot)
+            || !string.Equals(actualRoot, SafetyGate.CanonicalizePath(root), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("无法验证回收站根目录，已停止操作");
+        var candidate = Path.Combine(root,
+            $"{DateTime.Now:yyyyMMdd-HHmmss}_{CorePaths.SanitizeFileName(targetName)}_{Guid.NewGuid():N}");
+        if (Path.Exists(candidate)) throw new IOException("批次目录已存在");
         Directory.CreateDirectory(candidate);
         return candidate;
     }
@@ -87,10 +91,10 @@ public static class RollbackTrashService
         return totalBytes <= 0 ? 0 : (totalBytes + 1023) / 1024;
     }
 
-    public static bool CopyDirectoryNoFollow(string srcDir, string dstDir, bool overwrite = true)
+    internal static bool CopyDirectoryNoFollow(string srcDir, string dstDir, bool overwrite = false)
     {
         if (SafetyGate.IsReparsePoint(srcDir))
-            return true;
+            return false;
         if (SafetyGate.IsReparsePoint(dstDir))
             return false;
 
@@ -110,7 +114,7 @@ public static class RollbackTrashService
             {
                 // 不跟随目录内部的文件符号链接
                 if (SafetyGate.IsReparsePoint(file))
-                    continue;
+                    return false;
                 var destFile = Path.Combine(dstDir, Path.GetFileName(file));
                 try
                 {
@@ -135,7 +139,7 @@ public static class RollbackTrashService
             foreach (var sub in Directory.EnumerateDirectories(srcDir))
             {
                 if (SafetyGate.IsReparsePoint(sub))
-                    continue;
+                    return false;
                 var destSub = Path.Combine(dstDir, Path.GetFileName(sub));
                 if (!CopyDirectoryNoFollow(sub, destSub, overwrite))
                     ok = false;
@@ -149,7 +153,7 @@ public static class RollbackTrashService
         return ok;
     }
 
-    public static bool RemoveDirectorySafe(string dir)
+    internal static bool RemoveDirectorySafe(string dir)
     {
         if (!Directory.Exists(dir))
             return true;
@@ -190,111 +194,33 @@ public static class RollbackTrashService
         return ok;
     }
 
-    private const int HResultNotSameDevice = unchecked((int)0x80070011);
+    internal static string PayloadPath(string source, string trashDir, int index) =>
+        Path.Combine(trashDir, $"{index}_{CorePaths.SanitizeFileName(Path.GetFileName(source))}");
 
-    private static bool IsCrossVolumeMoveError(Exception ex, string pathA, string pathB)
+    public static bool MovePathToTrash(string srcPath, string trashDir, int index,
+        out string savedPath, out bool isDir, bool allowReal = true)
+        => MoveChecked(srcPath, trashDir, index, out savedPath, out isDir, allowReal, null);
+
+    internal static bool MoveChecked(string srcPath, string trashDir, int index, out string savedPath,
+        out bool isDir, bool allowReal, bool? expectDirectory, string? expectedFingerprint = null)
     {
-        if (ex is IOException ioEx && ioEx.HResult == HResultNotSameDevice)
-            return true;
-
-        var realA = SafetyGate.ResolveFinalPath(pathA);
-        var realB = SafetyGate.ResolveFinalPath(pathB);
-        var rootA = Path.GetPathRoot(string.IsNullOrEmpty(realA) ? pathA : realA);
-        var rootB = Path.GetPathRoot(string.IsNullOrEmpty(realB) ? pathB : realB);
-        return !string.IsNullOrEmpty(rootA) &&
-               !string.IsNullOrEmpty(rootB) &&
-               !rootA.Equals(rootB, StringComparison.OrdinalIgnoreCase);
-    }
-
-    public static bool MovePathToTrash(
-        string srcPath,
-        string trashDir,
-        int index,
-        out string savedPath,
-        out bool isDir,
-        bool allowReal = true)
-    {
-        savedPath = string.Empty;
+        savedPath = "";
         isDir = false;
-
-        // 纵深防御：底层移动接口强制执行 SafetyGate 校验
-        var verdict = SafetyGate.CheckPath(srcPath, allowReal);
-        if (!verdict.Allowed)
+        if (!SafetyGate.IsLiteralAbsolutePath(srcPath) || !SafetyGate.IsLiteralAbsolutePath(trashDir) ||
+            !SafetyGate.CheckPath(srcPath, allowReal).Allowed)
             return false;
-
-        var canonical = SafetyGate.CanonicalizePath(srcPath);
-        if (string.IsNullOrEmpty(canonical))
+        var source = SafetyGate.CanonicalizePath(srcPath);
+        var batch = SafetyGate.CanonicalizePath(trashDir);
+        isDir = Directory.Exists(source);
+        if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(batch) || !Directory.Exists(batch) ||
+            (expectDirectory.HasValue && expectDirectory.Value != isDir) || (!isDir && !File.Exists(source)) ||
+            SafetyGate.IsReparsePoint(source) || SafetyGate.IsReparsePoint(batch) ||
+            !SafetyGate.TryResolveFinalPath(batch, out var actualBatch) ||
+            !batch.Equals(actualBatch, StringComparison.OrdinalIgnoreCase) ||
+            SafetyGate.PathHasPrefix(batch, source) || SafetyGate.PathHasPrefix(source, batch))
             return false;
-
-        isDir = Directory.Exists(canonical);
-        var isFile = !isDir && File.Exists(canonical);
-        if (!isDir && !isFile)
-            return false;
-
-        if (SafetyGate.IsVolumeMountPoint(canonical))
-            return false;
-
-        var leaf = CorePaths.SanitizeFileName(Path.GetFileName(canonical));
-        savedPath = Path.Combine(trashDir, $"{index}_{leaf}");
-
-        // 符号链接 / 联接点（目录或文件）：只解除链接本身，绝不跟随删除目标数据
-        if (SafetyGate.IsReparsePoint(canonical))
-        {
-            savedPath = string.Empty;
-            if (isDir)
-                return RemoveDirectorySafe(canonical);
-            try { File.Delete(canonical); return true; }
-            catch { return false; }
-        }
-
-        // 同盘原子移动优先；同盘遇占用/权限错误绝不回退为复制+删除（防半截删毁活动目录且无法还原）
-        try
-        {
-            if (isDir)
-                Directory.Move(canonical, savedPath);
-            else
-                File.Move(canonical, savedPath, overwrite: false);
-            return true;
-        }
-        catch (Exception ex) when (IsCrossVolumeMoveError(ex, canonical, trashDir))
-        {
-            // 仅跨磁盘卷时回退：完整复制到回收站后再删源文件
-        }
-        catch
-        {
-            savedPath = string.Empty;
-            return false;
-        }
-
-        if (isDir)
-        {
-            var copied = CopyDirectoryNoFollow(canonical, savedPath, overwrite: false);
-            if (!copied)
-            {
-                // 复制失败时清理半成品备份，绝不触碰原目录
-                RemoveDirectorySafe(savedPath);
-                savedPath = string.Empty;
-                return false;
-            }
-            // 复制已完整落盘：即使后续删除原目录时部分文件被占用，仍保留 savedPath 以便调用方写入 manifest.json 供回滚
-            return RemoveDirectorySafe(canonical);
-        }
-
-        try
-        {
-            File.Copy(canonical, savedPath, overwrite: false);
-            File.SetAttributes(canonical, FileAttributes.Normal);
-            File.Delete(canonical);
-            return true;
-        }
-        catch
-        {
-            if (!File.Exists(canonical) && File.Exists(savedPath))
-                return true;
-            try { if (File.Exists(savedPath)) File.Delete(savedPath); } catch { }
-            savedPath = string.Empty;
-            return false;
-        }
+        var destination = PayloadPath(source, batch, index);
+        return Transfer(source, destination, isDir, out savedPath, expectedFingerprint: expectedFingerprint);
     }
 
     public static void SaveManifest(string manifestPath, TrashManifest manifest)
@@ -303,15 +229,27 @@ public static class RollbackTrashService
         if (!string.IsNullOrWhiteSpace(dir))
             Directory.CreateDirectory(dir);
 
-        var tmp = manifestPath + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+        var tmp = manifestPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var created = false;
         try
         {
-            File.WriteAllText(tmp, JsonSerializer.Serialize(manifest, JsonOpts));
+            if (!SafetyGate.IsLiteralAbsolutePath(manifestPath) || Directory.Exists(manifestPath) ||
+                string.IsNullOrEmpty(dir) || SafetyGate.IsReparsePoint(dir) || SafetyGate.IsReparsePoint(manifestPath) ||
+                !SafetyGate.TryResolveFinalPath(dir, out var physical) ||
+                !SafetyGate.CanonicalizePath(dir).Equals(physical, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("清单目录无法核实");
+            using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                JsonSerializer.Serialize(stream, manifest, JsonOpts);
+                stream.Flush(flushToDisk: true);
+            }
             File.Move(tmp, manifestPath, overwrite: true);
+            created = false;
         }
         finally
         {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            if (created) File.Delete(tmp);
         }
     }
 
@@ -320,7 +258,11 @@ public static class RollbackTrashService
         if (!File.Exists(manifestPath)) return null;
         try
         {
-            return JsonSerializer.Deserialize<TrashManifest>(File.ReadAllText(manifestPath), JsonOpts);
+            if (!SafetyGate.IsLiteralAbsolutePath(manifestPath) || SafetyGate.IsReparsePoint(manifestPath)) return null;
+            using var stream = File.OpenRead(manifestPath);
+            using var doc = JsonDocument.Parse(stream);
+            RegBackupService.RejectRepeatedFields(doc.RootElement);
+            return doc.Deserialize<TrashManifest>(JsonOpts);
         }
         catch
         {
@@ -332,7 +274,7 @@ public static class RollbackTrashService
     {
         savedCanon = SafetyGate.CanonicalizePath(savedPath);
         reason = "";
-        if (string.IsNullOrEmpty(batchRoot) || string.IsNullOrEmpty(savedCanon))
+        if (!SafetyGate.IsLiteralAbsolutePath(savedPath) || string.IsNullOrEmpty(batchRoot) || string.IsNullOrEmpty(savedCanon))
         {
             reason = "空备份路径";
             return false;
@@ -359,28 +301,17 @@ public static class RollbackTrashService
         return true;
     }
 
-    private static bool IsDirectoryNonEmpty(string dir)
-    {
-        try
-        {
-            return Directory.EnumerateFileSystemEntries(dir).Any();
-        }
-        catch
-        {
-            return true; // 无法枚举时保守视为非空，防覆写
-        }
-    }
-
     public static RestoreResultDto RestoreBatch(string manifestPath, bool apply, bool allowReal)
     {
         var manifest = ReadManifest(manifestPath);
-        if (manifest == null || manifest.Items == null)
+        if (manifest == null || manifest.Format is not (1 or 2 or 3) || manifest.Items == null || manifest.Items.Count == 0 ||
+            SafetyGate.IsReparsePoint(manifestPath))
             return new RestoreResultDto { Ok = false, DryRun = !apply, Error = "无法读取或损坏的批次清单 manifest.json" };
 
         var batchRoot = SafetyGate.CanonicalizePath(Path.GetDirectoryName(manifestPath));
         if (string.IsNullOrEmpty(batchRoot) ||
             !SafetyGate.TryResolveFinalPath(batchRoot, out var batchRootReal) ||
-            string.IsNullOrEmpty(batchRootReal))
+            string.IsNullOrEmpty(batchRootReal) || !batchRoot.Equals(batchRootReal, StringComparison.OrdinalIgnoreCase))
             return new RestoreResultDto { Ok = false, DryRun = !apply, Error = "无法定位或安全解析批次清单目录" };
 
         var restored = 0;
@@ -396,9 +327,29 @@ public static class RollbackTrashService
                 firstError = msg;
         }
 
+        var persisting = false;
+        void RecordState(ManifestEntry item, string state)
+        {
+            item.State = state;
+            persisting = true;
+            SaveManifest(manifestPath, manifest);
+            persisting = false;
+        }
+
         foreach (var item in manifest.Items)
         {
-            if (item == null || string.IsNullOrWhiteSpace(item.Kind))
+            if (item != null && (manifest.Format >= 3 || !string.IsNullOrEmpty(item.EntryHash)) &&
+                (item.PayloadHash?.Length != 64 || item.EntryHash != Fingerprint.Entry(item)))
+            {
+                RecordFailure("恢复清单条目校验失败，请人工检查备份");
+                continue;
+            }
+            if (item?.State == "restored")
+            {
+                details.Add($"已还原，未重复写入: {item.OriginalPath}");
+                continue;
+            }
+            if (item == null || item.State is not ("prepared" or "saved" or "restoring") || string.IsNullOrWhiteSpace(item.Kind))
             {
                 RecordFailure("清单包含空条目或未知类型");
                 continue;
@@ -408,6 +359,11 @@ public static class RollbackTrashService
             {
                 if (item.Kind is "dir" or "file")
                 {
+                    if (!SafetyGate.IsLiteralAbsolutePath(item.OriginalPath))
+                    {
+                        RecordFailure("无法确定还原目标的字面路径");
+                        continue;
+                    }
                     var v = SafetyGate.CheckPath(item.OriginalPath, allowReal);
                     if (!v.Allowed)
                     {
@@ -447,110 +403,60 @@ public static class RollbackTrashService
                         continue;
                     }
 
-                    if (item.Kind == "dir")
+                    var directory = item.Kind == "dir";
+                    if (item.State == "restoring" && !Path.Exists(savedCanon) &&
+                        item.EntryHash == Fingerprint.Entry(item) &&
+                        (directory ? Directory.Exists(origCanon) : File.Exists(origCanon)) &&
+                        item.PayloadHash == Fingerprint.Tree(origCanon, directory))
                     {
-                        if (!Directory.Exists(savedCanon))
-                        {
-                            RecordFailure($"备份目录缺失: {savedCanon}");
-                            continue;
-                        }
-                        if (File.Exists(origCanon))
-                        {
-                            RecordFailure($"冲突跳过: 原路径已存在同名文件，为防覆写未覆盖（备份仍保留）: {origCanon}");
-                            continue;
-                        }
-                        if (Directory.Exists(origCanon) && IsDirectoryNonEmpty(origCanon))
-                        {
-                            RecordFailure($"冲突跳过: 目标目录已存在且非空，为防覆写新文件已跳过（备份仍保留）: {origCanon}");
-                            continue;
-                        }
-
-                        if (!apply)
-                        {
-                            restored++;
-                            details.Add($"[dir] {origCanon}");
-                            continue;
-                        }
-
-                        var parent = Path.GetDirectoryName(origCanon);
-                        if (!string.IsNullOrWhiteSpace(parent))
-                            Directory.CreateDirectory(parent);
-
-                        // 若目标恰好是已存在的空目录，先移除空壳再原子移动
-                        if (Directory.Exists(origCanon) && !IsDirectoryNonEmpty(origCanon))
-                            Directory.Delete(origCanon, recursive: false);
-
-                        bool ok;
-                        try
-                        {
-                            Directory.Move(savedCanon, origCanon);
-                            ok = true;
-                        }
-                        catch (Exception ex) when (IsCrossVolumeMoveError(ex, savedCanon, origCanon))
-                        {
-                            ok = CopyDirectoryNoFollow(savedCanon, origCanon, overwrite: false);
-                            if (ok)
-                            {
-                                RemoveDirectorySafe(savedCanon);
-                            }
-                            else
-                            {
-                                // 跨盘复制半途失败：清理刚写入的半成品目标目录，避免下次还原被非空冲突永久阻塞，备份保留在回收站
-                                RemoveDirectorySafe(origCanon);
-                            }
-                        }
-                        catch
-                        {
-                            ok = false;
-                        }
-
-                        if (ok)
-                        {
-                            restored++;
-                            details.Add($"已还原: {origCanon}");
-                        }
-                        else
-                        {
-                            RecordFailure($"还原目录失败（备份完整保留于回收站）: {origCanon}");
-                        }
+                        // A crash after publication but before checkpointing. Confirm
+                        // the exact content, never overwrite an existing destination.
+                        if (apply) RecordState(item, "restored");
+                        details.Add($"已验证先前还原的内容，无须重复写入: {origCanon}");
+                        continue;
                     }
-                    else
+                    if (!(directory ? Directory.Exists(savedCanon) : File.Exists(savedCanon)) ||
+                        string.Equals(savedCanon, SafetyGate.CanonicalizePath(manifestPath), StringComparison.OrdinalIgnoreCase) ||
+                        (directory && SafetyGate.DirectoryContainsKernelDriver(savedCanon)))
                     {
-                        if (!File.Exists(savedCanon))
-                        {
-                            RecordFailure($"备份文件缺失: {savedCanon}");
-                            continue;
-                        }
-                        if (File.Exists(origCanon) || Directory.Exists(origCanon))
-                        {
-                            RecordFailure($"冲突跳过: 原路径已存在新文件/目录，为防覆写已跳过（备份仍保留）: {origCanon}");
-                            continue;
-                        }
-
-                        if (!apply)
-                        {
-                            restored++;
-                            details.Add($"[file] {origCanon}");
-                            continue;
-                        }
-
-                        var parent = Path.GetDirectoryName(origCanon);
-                        if (!string.IsNullOrWhiteSpace(parent))
-                            Directory.CreateDirectory(parent);
-
-                        try
-                        {
-                            File.Move(savedCanon, origCanon, overwrite: false);
-                        }
-                        catch (Exception ex) when (IsCrossVolumeMoveError(ex, savedCanon, origCanon))
-                        {
-                            File.Copy(savedCanon, origCanon, overwrite: false);
-                            try { File.Delete(savedCanon); } catch { }
-                        }
-
+                        RecordFailure($"备份不完整、缺失或无法安全检查: {savedCanon}");
+                        continue;
+                    }
+                    if (Path.Exists(origCanon) || SafetyGate.PathHasPrefix(batchRootReal, origFinal) ||
+                        SafetyGate.PathHasPrefix(origFinal, batchRootReal))
+                    {
+                        RecordFailure($"冲突跳过: 原路径已存在或与回收站重叠，备份保留: {origCanon}");
+                        continue;
+                    }
+                    var actualHash = Fingerprint.Tree(savedCanon, directory);
+                    if ((manifest.Format >= 3 || !string.IsNullOrEmpty(item.PayloadHash)) && item.PayloadHash != actualHash)
+                    {
+                        RecordFailure($"备份内容校验失败，已保留待核对的副本: {savedCanon}");
+                        continue;
+                    }
+                    if (!apply)
+                    {
                         restored++;
-                        details.Add($"已还原: {origCanon}");
+                        details.Add($"[{item.Kind}] {origCanon}");
+                        continue;
                     }
+                    item.PayloadHash = actualHash;
+                    item.EntryHash = Fingerprint.Entry(item);
+                    RecordState(item, "restoring");
+                    Directory.CreateDirectory(Path.GetDirectoryName(origCanon)!);
+                    if (!SafetyGate.CheckPath(origCanon, allowReal).Allowed ||
+                        !Transfer(savedCanon, origCanon, directory, out var published, expectedFingerprint: actualHash))
+                    {
+                        RecordFailure($"还原失败或未能完成备份转移，请检查两端文件: {origCanon}");
+                        continue;
+                    }
+                    if (Fingerprint.Tree(published, directory) != item.PayloadHash)
+                    {
+                        RecordFailure($"转移完成但校验失败，请保留现场并人工检查: {origCanon}");
+                        continue;
+                    }
+                    restored++;
+                    details.Add($"已还原: {published}");
                 }
                 else if (item.Kind == "regKey")
                 {
@@ -560,22 +466,11 @@ public static class RollbackTrashService
                         continue;
                     }
 
-                    var bakDoc = RegBackupService.ReadBackupFile(savedCanon);
-                    if (bakDoc == null || string.IsNullOrWhiteSpace(bakDoc.RootKey))
-                    {
-                        RecordFailure($"注册表备份文件损坏或缺失: {savedCanon}");
-                        continue;
-                    }
-
                     var expectedKey = SafetyGate.NormalizeRegKey(item.OriginalPath);
-                    var actualKey = SafetyGate.NormalizeRegKey(bakDoc.RootKey);
-                    if (string.IsNullOrEmpty(expectedKey) || !expectedKey.Equals(actualKey, StringComparison.OrdinalIgnoreCase))
-                    {
-                        RecordFailure($"安全拦截: 注册表备份 RootKey ({actualKey}) 与清单记录 ({expectedKey}) 不一致");
-                        continue;
-                    }
-
-                    var res = RegBackupService.RestoreBackup(savedCanon, apply: apply, allowReal: allowReal);
+                    if (apply) RecordState(item, "restoring");
+                    var res = RegBackupService.RestoreBackup(savedCanon, apply, allowReal, expectedKey,
+                        manifest.Format >= 2 ? Microsoft.Win32.RegistryView.Registry64 : null,
+                        manifest.Format >= 3 || !string.IsNullOrEmpty(item.EntryHash) ? item.PayloadHash : null);
                     if (res.Ok)
                     {
                         restored++;
@@ -584,6 +479,7 @@ public static class RollbackTrashService
                     else
                     {
                         RecordFailure($"失败: {expectedKey} ({res.Error})");
+                        continue;
                     }
                 }
                 else if (item.Kind == "regValue")
@@ -615,31 +511,31 @@ public static class RollbackTrashService
                         continue;
                     }
 
-                    if (!apply)
+                    if (apply) RecordState(item, "restoring");
+                    var result = RegBackupService.RestoreSingleValue(item.OriginalPath, item.SavedRegValue, apply, allowReal);
+                    if (!result.Ok)
                     {
-                        restored++;
-                        details.Add($"[regValue] {item.OriginalPath} => {actualName}");
+                        RecordFailure($"注册表值无法还原: {item.OriginalPath} => {actualName} ({result.Error})");
                         continue;
                     }
-
-                    if (RegBackupService.WriteSingleValue(item.OriginalPath, item.SavedRegValue, allowReal))
-                    {
-                        restored++;
-                        details.Add($"已还原注册表值: {item.OriginalPath} => {actualName}");
-                    }
-                    else
-                    {
-                        RecordFailure($"还原注册表值失败: {item.OriginalPath} => {actualName}");
-                    }
+                    restored++;
+                    details.Add($"[regValue] {item.OriginalPath} => {actualName}");
                 }
                 else
                 {
                     RecordFailure($"不支持的清单条目类型: {item.Kind} ({item.OriginalPath})");
+                    continue;
                 }
+                if (apply) RecordState(item, "restored");
             }
             catch (Exception ex)
             {
                 RecordFailure($"异常: {item.OriginalPath} ({ex.Message})");
+                if (persisting)
+                {
+                    details.Add("无法更新恢复清单，已中止本批次，请解除占用后重试");
+                    break;
+                }
             }
         }
 
@@ -683,10 +579,10 @@ public static class RollbackTrashService
                     {
                         Id = "batch:" + Path.GetFileName(dir),
                         Kind = "batch",
-                        KindLabel = "清理批次",
+                        KindLabel = m.Format >= 2 && !m.Complete ? "清理中断，需检查" : "清理批次",
                         TargetName = m.TargetName,
                         Created = m.Created,
-                        Summary = $"{m.Items.Count} 项 · {FormatSize(sizeKb)}",
+                        Summary = $"待还原 {m.Items.Count(x => x?.State != "restored")} / {m.Items.Count} 项 · {FormatSize(sizeKb)}",
                         FilePath = mf,
                         ItemCount = m.Items.Count,
                         SizeKb = sizeKb
@@ -725,7 +621,7 @@ public static class RollbackTrashService
                             var vals = doc.Keys.Sum(k => k?.Values?.Count ?? 0);
                             list.Add(new RecoveryItemDto
                             {
-                                Id = "reg:" + Path.GetFileName(file),
+                                Id = "reg:" + Path.GetRelativePath(bakRoot, file),
                                 Kind = "regBackup",
                                 KindLabel = "卸载前注册表备份",
                                 TargetName = doc.TargetName,

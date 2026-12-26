@@ -1,0 +1,630 @@
+{
+  "totals": {
+    "resx": 69,
+    "entries": 4838,
+    "parameters": 184,
+    "fallback": 84,
+    "ico": 3,
+    "svg": 1,
+    "excluded": 4
+  },
+  "files": {
+    "third_party/bcu/source/KlocTools/Properties/Localisation.resx": {
+      "role": "resx",
+      "bytes": 12810,
+      "sha256": "7d7a7541433656aeeeabc58cdea87097a6897bac7a6fbf2ff99d36463087a4ff",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.ar.resx": {
+      "role": "resx",
+      "bytes": 13503,
+      "sha256": "55ea02885118a4a704603acb3f8510aed741a224a3180a12ca65b4eea139ca2d",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.cs.resx": {
+      "role": "resx",
+      "bytes": 13000,
+      "sha256": "a699e846b847e4f429ff44193c9c53e1bdd6778036266973fecfaef371cbf698",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.de.resx": {
+      "role": "resx",
+      "bytes": 13072,
+      "sha256": "36bcbb0d5a8a93b10cc96f887dd27bd2e8e8abb5adaf79285de15ea4aa54f361",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.el.resx": {
+      "role": "resx",
+      "bytes": 14495,
+      "sha256": "55052956c7d9189927e73976f72a35c57e88ff3029d03dbc5b4d2900e393719a",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.es.resx": {
+      "role": "resx",
+      "bytes": 13049,
+      "sha256": "76c608e3ade09ce34ba083f71960fde85d058e4d2f5d0d502255896beb28dcd1",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.fr.resx": {
+      "role": "resx",
+      "bytes": 13158,
+      "sha256": "957e2023f2d698c0677186030030e48246b2d4f08819bc57848d723fdd5f851f",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.hu.resx": {
+      "role": "resx",
+      "bytes": 13032,
+      "sha256": "f4e58f74eb42793d535a4e7f0d21598061ccc3c7b9aae2788dcbc3ed16d873ec",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.it.resx": {
+      "role": "resx",
+      "bytes": 13006,
+      "sha256": "56be0507411f91ad0a4bc4378cee902f25ea2c399ae5a35e3afbe2973e3c2bf4",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.ja.resx": {
+      "role": "resx",
+      "bytes": 13294,
+      "sha256": "efe8edd8ede8aed8b6420f8a547c7c74767d1d209e52e306148adad75b3a59ef",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.ko.resx": {
+      "role": "resx",
+      "bytes": 13158,
+      "sha256": "e54f7c59b9c8badd73e9ac3019d7e9d86e6795f33b30a5303832f5af961cdf92",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.nl.resx": {
+      "role": "resx",
+      "bytes": 13038,
+      "sha256": "9995095c8d26f128f13bacf3e900182a5b92d765761ec9acd7e6fed243a52501",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.pl.resx": {
+      "role": "resx",
+      "bytes": 12941,
+      "sha256": "ad0b34eb7b9ce038a731e4e2c9f9ad52a72899240536a2f973283fdcb43aebe7",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.pt.resx": {
+      "role": "resx",
+      "bytes": 13118,
+      "sha256": "5b0ce0b3d3770139a8244d36419b3bf02e1b3e6e6c82e44b583684a1d82e3504",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.pt-BR.resx": {
+      "role": "resx",
+      "bytes": 13066,
+      "sha256": "d66fd4407fa5289180575ce7647e2b2688392df8a7e180accfa3a97fcdd54365",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.ru.resx": {
+      "role": "resx",
+      "bytes": 14086,
+      "sha256": "d6302ff1d39d24b075feb95d2b0985cd61556bfad4986853ca9e6c5ebedd5492",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.sl.resx": {
+      "role": "resx",
+      "bytes": 12915,
+      "sha256": "a390d13496dbd25fed268edc09c5df7f32a36410d6f7503ef2a64b48b00d64fc",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.sv.resx": {
+      "role": "resx",
+      "bytes": 12887,
+      "sha256": "77610fb7edb80d44ff567cdc154d4afb71ff2f368f959d91fdac6c4116926a5a",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.tr.resx": {
+      "role": "resx",
+      "bytes": 12948,
+      "sha256": "16127d6a593c9921cea7b7ef53e162584104047f75ef25a4f29013e66751874a",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.uk.resx": {
+      "role": "resx",
+      "bytes": 13979,
+      "sha256": "ae5858b264df9a3706ccd80af5e418178b0359adfef606f86594412ff20f363e",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.vi.resx": {
+      "role": "resx",
+      "bytes": 13563,
+      "sha256": "4761c6020aadf6db79eee34fcc508cbeed7828b598ea4ee9c2c58261dd868122",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.zh-Hans.resx": {
+      "role": "resx",
+      "bytes": 12643,
+      "sha256": "cc5e78537eecd0c6ba63bd89e4f3a8c5589ddc894b7d1087e01cdc7817845d77",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.zh-Hant.resx": {
+      "role": "resx",
+      "bytes": 12652,
+      "sha256": "634f2d08eb6f484de44fbfe87abb7629ffa63dccfac72569c77d74772b6bba6d",
+      "entries": 58,
+      "fallback": 0,
+      "parameters": 6
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.resx": {
+      "role": "resx",
+      "bytes": 5996,
+      "sha256": "f09dda10a062af102708f19d4cd9306ab38a061d216c0dca233d47ae6801f1fe",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.ar.resx": {
+      "role": "resx",
+      "bytes": 5999,
+      "sha256": "ae94ac487391141fe998026c2fef96dd549b2a007979bfceaf6b01a55ffad519",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.cs.resx": {
+      "role": "resx",
+      "bytes": 5998,
+      "sha256": "be542b5d3ae3edc48ef75bcfc4f4fd3cde74810cca91287f3785f3265985e432",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.de.resx": {
+      "role": "resx",
+      "bytes": 5998,
+      "sha256": "06364c5d03ba9b65e6fe07835053489cac0775123370cb4e44dcfdcfeec3c321",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.el.resx": {
+      "role": "resx",
+      "bytes": 6003,
+      "sha256": "acbb78523ceb78b0b2c3b5b7da12955d4a5453a63c54cd221a7b9c2f3932c078",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.es.resx": {
+      "role": "resx",
+      "bytes": 6000,
+      "sha256": "54affe54228906237b9fd35e511ed12aa2bc7ad841cf08ca27eca7a19a46c146",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.fr.resx": {
+      "role": "resx",
+      "bytes": 5996,
+      "sha256": "0a2033c426407625b17346d8979fb1d8de146fe5f959e9389e8ad5d4f9bf8669",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.hu.resx": {
+      "role": "resx",
+      "bytes": 5999,
+      "sha256": "4a5b08024063499b075fe06c4aff54400156227650c5344e83ddee905b2b9c7a",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.it.resx": {
+      "role": "resx",
+      "bytes": 6000,
+      "sha256": "a3afd9b8cfab0bb26c383fbb2237e4c639808dc4ef32c68aba9f683becd06d77",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.ja.resx": {
+      "role": "resx",
+      "bytes": 5995,
+      "sha256": "0ffbfa2c9f6b6f11f9c0c146a7f308bcc6b16b7d4c14ae942959d75b330e78db",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.ko.resx": {
+      "role": "resx",
+      "bytes": 6050,
+      "sha256": "1258b3b694b0ce9eda9dc1375493e99de25c63e5bd02d4d2588ff9d552c08290",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.nl.resx": {
+      "role": "resx",
+      "bytes": 5997,
+      "sha256": "4fbf45d96f11a25403ca0e17f246358d3dd97ecefee302712a840f18b965b69e",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.pl.resx": {
+      "role": "resx",
+      "bytes": 5997,
+      "sha256": "36a7584c6fee40f32037d4555528bc5db4e17d9118b72bd2848d453687a46771",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.pt.resx": {
+      "role": "resx",
+      "bytes": 6001,
+      "sha256": "de1f9b61139093548ee4edaee44929eff36960f62adbd3d143968bd8ff3c906f",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.pt-BR.resx": {
+      "role": "resx",
+      "bytes": 6001,
+      "sha256": "de1f9b61139093548ee4edaee44929eff36960f62adbd3d143968bd8ff3c906f",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.ru.resx": {
+      "role": "resx",
+      "bytes": 6009,
+      "sha256": "ead09cee9e8c0ca7aeed0b6c5f39b2939d357e715e60d323a2c59a4b4c9b4b00",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.sl.resx": {
+      "role": "resx",
+      "bytes": 5996,
+      "sha256": "9782bc1a949202435ffbb83ad0d88a72d7d7ef01cb0e959b1e2e23d467eeca35",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.sv.resx": {
+      "role": "resx",
+      "bytes": 5995,
+      "sha256": "a39241586a91dcbbdfd8f8610cc262bbb61c78d53e51a0c5106170b8d9502d11",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.tr.resx": {
+      "role": "resx",
+      "bytes": 5999,
+      "sha256": "1b7dd7bb3ca3af19f2bfe8d28e973189f419cbaf266dc2de6724550af46ef310",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.uk.resx": {
+      "role": "resx",
+      "bytes": 5935,
+      "sha256": "0a31b1c5a507cba4538e37c8a3ee67e77eb3e7f18183af7d7cc2b3bef3d30c38",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.vi.resx": {
+      "role": "resx",
+      "bytes": 6008,
+      "sha256": "6c71b5e56fedb8662e0271b629416770355d6b65404c5178a86fafb8a36bb6f1",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.zh-Hans.resx": {
+      "role": "resx",
+      "bytes": 5995,
+      "sha256": "e472f3b71b2159d44a063425a24b029f7127194c2bb88a2fb3595753e2a7b498",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.zh-Hant.resx": {
+      "role": "resx",
+      "bytes": 5995,
+      "sha256": "e472f3b71b2159d44a063425a24b029f7127194c2bb88a2fb3595753e2a7b498",
+      "entries": 1,
+      "fallback": 0,
+      "parameters": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.resx": {
+      "role": "resx",
+      "bytes": 24350,
+      "sha256": "aafc381e4431ac8c168202eac369c79c0f0aed43cc7e498923357028a69db7b1",
+      "entries": 155,
+      "fallback": 0,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.ar.resx": {
+      "role": "resx",
+      "bytes": 24693,
+      "sha256": "c7eb64af9ab6e1448ba0eee6333a54fcb8bd9c4c5fe1b9360a602dbf6a8db22f",
+      "entries": 144,
+      "fallback": 11,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.cs.resx": {
+      "role": "resx",
+      "bytes": 23342,
+      "sha256": "59307c9821d295f4cbfeff41a64f788e48a3a449360b62868ba6b7b3addbca5d",
+      "entries": 144,
+      "fallback": 11,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.de.resx": {
+      "role": "resx",
+      "bytes": 24675,
+      "sha256": "ca6df284b4367d3b4af7374958d0f9dfe4faac32aa10626454c3368ed14ed35c",
+      "entries": 153,
+      "fallback": 2,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.el.resx": {
+      "role": "resx",
+      "bytes": 28207,
+      "sha256": "fc3a0d2ab895fa2d2f4a549970a10ab6932f087343b3eda2519f20f51530167c",
+      "entries": 154,
+      "fallback": 1,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.es.resx": {
+      "role": "resx",
+      "bytes": 24950,
+      "sha256": "f2444a571dbe5cc6fb250315db73df4728a5809a0aa5d7ca05c187acadbc566e",
+      "entries": 153,
+      "fallback": 2,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.fr.resx": {
+      "role": "resx",
+      "bytes": 25090,
+      "sha256": "fa002d4b2c1b6417a1edf5c74610f7853d179037f2dce74bb9f751b94a22a626",
+      "entries": 154,
+      "fallback": 1,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.hu.resx": {
+      "role": "resx",
+      "bytes": 25021,
+      "sha256": "1366cf2ddea6a054786b43b24065ce047e4071603c96661c8c424413ac2673c3",
+      "entries": 154,
+      "fallback": 1,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.it.resx": {
+      "role": "resx",
+      "bytes": 24877,
+      "sha256": "d023754c2d3609336ef6b7d233293802a13ca1149a6f6b1ac52ef239ba8edff7",
+      "entries": 153,
+      "fallback": 2,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.ja.resx": {
+      "role": "resx",
+      "bytes": 26152,
+      "sha256": "e49c7054c7be7e1496f76eed2bc18dfe5e96093f7ffdc8baaca2384f3754e6ca",
+      "entries": 153,
+      "fallback": 2,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.ko.resx": {
+      "role": "resx",
+      "bytes": 25779,
+      "sha256": "e8cab815c666b55e4845700d113c3f419d805138b70db3ea2005a546df48641d",
+      "entries": 154,
+      "fallback": 1,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.nl.resx": {
+      "role": "resx",
+      "bytes": 24556,
+      "sha256": "aa75f803ce9a18244c8f54c37e12407d507ed94c5c41cd5b8b587f2ed5d21b29",
+      "entries": 153,
+      "fallback": 2,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.pl.resx": {
+      "role": "resx",
+      "bytes": 24447,
+      "sha256": "28538e00bafb35a4e6b3f5d409ff33631de48172bb3668d1c5d48fba657c4aaa",
+      "entries": 152,
+      "fallback": 3,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.pt.resx": {
+      "role": "resx",
+      "bytes": 21840,
+      "sha256": "602bf60e1f44c8778c1ff6c8f048d834c3d4bc12f5caf1d1384db6be8abd8345",
+      "entries": 129,
+      "fallback": 26,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.pt-BR.resx": {
+      "role": "resx",
+      "bytes": 24839,
+      "sha256": "e84604874249ca90f726f8bbbabd17953cbc93d0386be5aa07487e4616652114",
+      "entries": 153,
+      "fallback": 2,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.ru.resx": {
+      "role": "resx",
+      "bytes": 26656,
+      "sha256": "e87f5d4f94109e39ae469b4ee6c6a3bf1b9fb3822a070cc5fe569845556cc81f",
+      "entries": 152,
+      "fallback": 3,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.sl.resx": {
+      "role": "resx",
+      "bytes": 23868,
+      "sha256": "8fc0fb4e4ae4cbdf99b1691dbfa78e2558f04e9bb58daeb707eade1f277c41fe",
+      "entries": 150,
+      "fallback": 5,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.sv.resx": {
+      "role": "resx",
+      "bytes": 24339,
+      "sha256": "1d8e5f6bf97216a262d01e266f0ec79a8a1b44a0b5b7b29c589e97d4fc7c5f44",
+      "entries": 153,
+      "fallback": 2,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.tr.resx": {
+      "role": "resx",
+      "bytes": 24565,
+      "sha256": "48e35088755078a6129a97adc9abe78aa5b110dd41c6a215400ab896d8663825",
+      "entries": 153,
+      "fallback": 2,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.uk.resx": {
+      "role": "resx",
+      "bytes": 26712,
+      "sha256": "55e1a5a746b874ef41255154951e5353d081bce29708757026a499276ca8e87f",
+      "entries": 152,
+      "fallback": 3,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.vi.resx": {
+      "role": "resx",
+      "bytes": 26332,
+      "sha256": "a27ab5ca1f1e585dbc6883bf8c89876f0c40a3a7d7747d4f9fb18faa47b45916",
+      "entries": 154,
+      "fallback": 1,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.zh-Hans.resx": {
+      "role": "resx",
+      "bytes": 24094,
+      "sha256": "bb033b44403dcb4bab03967e04eae2ca28fb470553b1310ffcbe0902a91bfca2",
+      "entries": 155,
+      "fallback": 0,
+      "parameters": 2
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.zh-Hant.resx": {
+      "role": "resx",
+      "bytes": 24104,
+      "sha256": "4cf90e1040b0ec99f2c47cb239bf3ee335f7bbf48aaae0520a0c94f8942dc11a",
+      "entries": 154,
+      "fallback": 1,
+      "parameters": 2
+    },
+    "assets/icon.ico": {
+      "role": "ico",
+      "bytes": 81511,
+      "sha256": "2168219273be3916246c2c53867bec2f5ab71eb0b23562ebac92b2e5aa74d6bf",
+      "sizes": [
+        16,
+        24,
+        32,
+        48,
+        64,
+        128,
+        256
+      ],
+      "formats": [
+        "PNG"
+      ]
+    },
+    "third_party/bcu/source/SteamHelper/steam.ico": {
+      "role": "ico",
+      "bytes": 10462,
+      "sha256": "6d496db9a58d01489232efda0aee7da459d778e653801be3eca835292d922358",
+      "sizes": [
+        50
+      ],
+      "formats": [
+        "DIB"
+      ]
+    },
+    "third_party/bcu/source/StoreAppHelper/icon.ico": {
+      "role": "ico",
+      "bytes": 10462,
+      "sha256": "7f5921cf9a87505968d191649ce2fc9162bc0628d601db3706e835be987da4fd",
+      "sizes": [
+        50
+      ],
+      "formats": [
+        "DIB"
+      ]
+    },
+    "assets/icon.svg": {
+      "role": "svg",
+      "bytes": 2354,
+      "sha256": "c91cc37b9b057138c53db1139942402ef8f37520ebb110552069b1bda15d6845",
+      "gradients": 5
+    },
+    "third_party/bcu/source/NBug_custom/NBug.Configurator/NBug.Configurator.exe": {
+      "role": "not-compiled",
+      "bytes": 156672,
+      "sha256": "0976c1b80f4c1b3a853a2294f5ccc50f22e1d3ddc4251b8c2af25e6358195465"
+    },
+    "third_party/bcu/source/NBug_custom/NBug.Configurator/NBug.Examples.WinForms.exe": {
+      "role": "not-compiled",
+      "bytes": 46080,
+      "sha256": "39e773ed90c44ba0d154d8cc10c4a49297be882ce6d08f02bcb72552a91f6901"
+    },
+    "third_party/bcu/source/NBug_custom/NBug.Configurator/NBug.dll": {
+      "role": "not-compiled",
+      "bytes": 185856,
+      "sha256": "7aa983a5ba0d3d6045751b83d8e1648ab2b47a236a844ca89a650d0e79a2a9a3"
+    },
+    "third_party/bcu/source/es.exe": {
+      "role": "not-compiled",
+      "bytes": 154736,
+      "sha256": "9a9b851f9da14a29626126d9b5f8ef71b569b3cf7e3e70bfbf57f4f00a9b9383"
+    }
+  }
+}

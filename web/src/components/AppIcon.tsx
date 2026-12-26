@@ -30,9 +30,10 @@ export function AppIcon({ src, name, size = 34, elevated = false }: AppIconProps
   }, [src]);
 
   if (!src || failed) {
-    const ch = (name.trim()[0] || "?").toUpperCase();
+    const ch = (Array.from(name.trim())[0] || "?").toUpperCase();
     return (
       <div
+        aria-hidden="true"
         className="shrink-0 flex items-center justify-center font-semibold text-white/90"
         style={{
           width: size,

@@ -1,0 +1,123 @@
+{
+  "ok": true,
+  "utc": "2026-12-26T09:59:03.7495662Z",
+  "packageSha256": {
+    "OpenUninstall.Core.dll": "DB9FAE604E140EF5CCB993D2C084E5B1D755D3C3F88BA82E90BD12A9BF67344C",
+    "oucli.exe": "D8F2FA5D3124B0BD0C34EBFEC62F5CF33558AD3B01F3665144F1B425E1B65AE1",
+    "oucli.dll": "529B76263AEA0DE2B8E82839DC9752967D9893BED056452CB87B9E114601A1F7",
+    "oucli.deps.json": "8241E6963AAB1B32CA816D89B45064D101171255B7453290C7EA1E6041D3CAFA",
+    "oucli.runtimeconfig.json": "734026C1E5B9246556B915670D413D8B9D5F0EA4F1003BB3F894617F5D495E18"
+  },
+  "cases": [
+    {
+      "interruptedAfter": "Move",
+      "workerExitCode": 81,
+      "complete": false,
+      "savedCount": 1,
+      "sha256": "E07F75A4E0087D73AADB0C1257C51C4E2C3908D2EC7A2C7A72197F7EC266B050",
+      "registryKinds": [],
+      "attempts": [
+        {
+          "apply": false,
+          "exitCode": 0,
+          "restored": 1,
+          "failed": 0
+        },
+        {
+          "apply": true,
+          "exitCode": 0,
+          "restored": 1,
+          "failed": 0
+        },
+        {
+          "apply": true,
+          "exitCode": 0,
+          "restored": 0,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "interruptedAfter": "RemoveKey",
+      "workerExitCode": 82,
+      "complete": false,
+      "savedCount": 2,
+      "sha256": "D1A70EDEBEB9A022181232F124BDE393CA212C13EFADEF88271EC7D6FD9C3C57",
+      "registryKinds": [
+        "DWord",
+        "Binary"
+      ],
+      "attempts": [
+        {
+          "apply": false,
+          "exitCode": 0,
+          "restored": 2,
+          "failed": 0
+        },
+        {
+          "apply": true,
+          "exitCode": 0,
+          "restored": 2,
+          "failed": 0
+        },
+        {
+          "apply": true,
+          "exitCode": 0,
+          "restored": 0,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "interruptedAfter": "RemoveValue",
+      "workerExitCode": 83,
+      "complete": false,
+      "savedCount": 3,
+      "sha256": "D37D456B6C9C14CFF0F8E2B61B01DD5F771C6FC62EFD555C7C7A09AF2092A7B0",
+      "registryKinds": [
+        "DWord",
+        "Binary",
+        "QWord"
+      ],
+      "attempts": [
+        {
+          "apply": false,
+          "exitCode": 0,
+          "restored": 3,
+          "failed": 0
+        },
+        {
+          "apply": false,
+          "exitCode": 1,
+          "restored": 0,
+          "failed": 3
+        },
+        {
+          "apply": true,
+          "exitCode": 1,
+          "restored": 0,
+          "failed": 3
+        },
+        {
+          "apply": false,
+          "exitCode": 0,
+          "restored": 3,
+          "failed": 0
+        },
+        {
+          "apply": true,
+          "exitCode": 0,
+          "restored": 3,
+          "failed": 0
+        },
+        {
+          "apply": true,
+          "exitCode": 0,
+          "restored": 0,
+          "failed": 0
+        }
+      ]
+    }
+  ],
+  "cleanupVerified": true
+}

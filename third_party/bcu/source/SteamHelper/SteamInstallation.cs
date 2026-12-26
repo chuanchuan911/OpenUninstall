@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): require a local Steam executable and local library paths.
 */
 
 using System;
@@ -54,7 +55,21 @@ namespace SteamHelper
                 }
             }
 
-            return libraryLocations.Distinct(StringComparer.CurrentCultureIgnoreCase).Where(Directory.Exists);
+            return libraryLocations.Where(IsLocalDirectory).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static bool IsLocalDirectory(string path)
+        {
+            return !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) &&
+                   !path.StartsWith(@"\\") && !path.StartsWith("//") && Directory.Exists(path) &&
+                   (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
+        }
+
+        private static bool HasSteam(string path)
+        {
+            if (!IsLocalDirectory(path)) return false;
+            var steam = Path.Combine(path, "Steam.exe");
+            return File.Exists(steam) && (File.GetAttributes(steam) & FileAttributes.ReparsePoint) == 0;
         }
 
         private static string FindSteamInstallationLocation()
@@ -66,7 +81,7 @@ namespace SteamHelper
                     if (key == null) continue;
 
                     var path = key.GetStringSafe(@"InstallPath");
-                    if (path != null && Directory.Exists(path))
+                    if (HasSteam(path))
                         return path;
                 }
             }
@@ -76,9 +91,12 @@ namespace SteamHelper
                 using (var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Classes\steam\Shell\Open\Command"))
                 {
                     var command = key?.GetStringSafe(null);
-                    var path = Path.GetDirectoryName(Misc.SeparateArgsFromCommand(command).Key);
+                    var executable = Misc.SeparateArgsFromCommand(command).Key;
+                    if (!string.Equals(Path.GetFileName(executable), "Steam.exe", StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("Unexpected Steam protocol handler.");
+                    var path = Path.GetDirectoryName(executable);
 
-                    if (path != null && Directory.Exists(path))
+                    if (HasSteam(path))
                         return path;
                 }
                 throw new IOException();

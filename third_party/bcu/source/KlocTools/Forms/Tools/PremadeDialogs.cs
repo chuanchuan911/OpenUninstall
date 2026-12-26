@@ -2,11 +2,13 @@
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
     Modified by OpenUninstall (2026): added SuppressDialogs option for headless/WebView hosts.
+    Headless builds keep only exception reporting and the exception type used by the engine.
 */
 
 using System;
-using System.ComponentModel;
 using System.Diagnostics;
+#if !OPENUNINSTALL_HEADLESS
+using System.ComponentModel;
 using System.Drawing;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -15,16 +17,16 @@ using System.Windows.Forms;
 using Klocman.Extensions;
 using Klocman.Properties;
 using Klocman.Tools;
+#endif
 
 namespace Klocman.Forms.Tools
 {
     public static class PremadeDialogs
     {
+#if !OPENUNINSTALL_HEADLESS
         public static Form DefaultOwner { get; set; }
 
         public static Action<Exception> SendErrorAction { get; set; }
-
-        public static bool SuppressDialogs { get; set; }
 
         /// <summary>
         ///     Attempt to run the specified command then catch and display any exceptions in a message box.
@@ -70,6 +72,9 @@ namespace Klocman.Forms.Tools
             return false;
         }
 
+#endif
+        public static bool SuppressDialogs { get; set; }
+
         /// <summary>
         /// Exception that is not sendable to the error report system. This is used for exceptions that are expected to be thrown and don't contain useful information.
         /// </summary>
@@ -91,14 +96,19 @@ namespace Klocman.Forms.Tools
                 return;
             }
 
+#if !OPENUNINSTALL_HEADLESS
             Console.WriteLine(@"Showing error message: " + ex);
 
             if (SendErrorAction != null && ex is not NotSendableException)
                 SendErrorQuestion(ex);
             else
                 GenericError(ex.Message, GetExceptionDetailString(ex));
+#else
+            Trace.WriteLine(ex);
+#endif
         }
 
+#if !OPENUNINSTALL_HEADLESS
         private static string GetExceptionDetailString(Exception ex)
         {
             if (ex == null) return string.Empty;
@@ -263,5 +273,6 @@ namespace Klocman.Forms.Tools
                 }
             }
         }
+#endif
     }
 }

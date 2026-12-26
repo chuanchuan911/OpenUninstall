@@ -1,4 +1,6 @@
-﻿// Modified by OpenUninstall (2026): added FastStartupMode and writable AppInfoCachePath.
+﻿// SPDX-License-Identifier: Apache-2.0
+// Modified by OpenUninstall (2026): distinguish Program Files from similarly prefixed siblings when assigning architecture.
+// Modified by OpenUninstall (2026): added FastStartupMode and writable AppInfoCachePath.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -262,9 +264,9 @@ namespace UninstallTools
         /// </summary>
         public static MachineType IsPathInsideProgramFiles(string fullPath)
         {
-            if (fullPath.StartsWith(_pf32, StringComparison.InvariantCultureIgnoreCase))
+            if (ApplicationEntryTools.InDirectory(fullPath, _pf32))
                 return MachineType.X86;
-            if (_pf64 != null && fullPath.StartsWith(_pf64, StringComparison.InvariantCultureIgnoreCase))
+            if (_pf64 != null && ApplicationEntryTools.InDirectory(fullPath, _pf64))
                 return MachineType.X64;
             return MachineType.Unknown;
         }

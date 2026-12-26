@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): deduplicate evidence and enforce risk vetoes before grading.
 */
 
 using System.Collections;
@@ -28,9 +29,20 @@ namespace UninstallTools.Junk.Confidence
 
             var result = GetRawConfidence();
 
-            if (result < 0)
+            if (result < 0 || _items.Contains(ConfidenceRecords.DirectoryStillUsed) ||
+                _items.Contains(ConfidenceRecords.UsedBySimilarNamedApp) ||
+                _items.Contains(ConfidenceRecords.IsStoreApp) ||
+                _items.Contains(ConfidenceRecords.PublisherIsStillUsed) ||
+                _items.Contains(ConfidenceRecords.ProgramNameIsStillUsed))
                 return ConfidenceLevel.Bad;
-            if (result < 2)
+            // Names, directory shape and numeric bonuses alone cannot prove ownership.
+            if (result < 2 || (!_items.Contains(ConfidenceRecords.ExplicitConnection) &&
+                               !_items.Contains(ConfidenceRecords.IsUninstallerRegistryKey)) ||
+                _items.Contains(ConfidenceRecords.ManualReview) ||
+                _items.Contains(ConfidenceRecords.QuestionableDirectoryName) ||
+                _items.Contains(ConfidenceRecords.ItemNameEqualsCompanyName) ||
+                _items.Contains(ConfidenceRecords.CompanyNameDidNotMatch) ||
+                _items.Contains(ConfidenceRecords.ProductNameDodgyMatch))
                 return ConfidenceLevel.Questionable;
             if (result < 5)
                 return ConfidenceLevel.Good;
@@ -47,26 +59,22 @@ namespace UninstallTools.Junk.Confidence
 
         public string GetWorstOffender()
         {
-            var lowest = _items.Min(x => x.Change);
-            var item = _items.FirstOrDefault(x => x.Change.Equals(lowest));
-
-            if (item != null) return item.Reason ?? string.Empty;
-            return string.Empty;
+            return _items.MinBy(x => x.Change)?.Reason ?? string.Empty;
         }
 
         internal void Add(int value)
         {
-            _items.Add(new ConfidenceRecord(value));
+            Add(new ConfidenceRecord(value));
         }
 
         internal void Add(ConfidenceRecord value)
         {
-            _items.Add(value);
+            if (value != null && !_items.Contains(value)) _items.Add(value);
         }
 
         internal void AddRange(IEnumerable<ConfidenceRecord> values)
         {
-            _items.AddRange(values.Where(x => !_items.Contains(x)));
+            foreach (var value in values) Add(value);
         }
 
         public IEnumerator<ConfidenceRecord> GetEnumerator()

@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): read browser startup keys without creating missing keys.
 */
 
 using System;
@@ -28,13 +29,15 @@ namespace UninstallTools.Startup.Browser
         {
             using (var clsidKey = RegistryTools.OpenRegistryKey(ClsidPath))
             {
+                if (clsidKey == null) yield break;
                 foreach (var registryStartupPoint in RegistryStartupPoints)
                 {
                     RegistryKey mainKey;
 
                     try
                     {
-                        mainKey = RegistryTools.CreateSubKeyRecursively(registryStartupPoint);
+                        mainKey = RegistryTools.OpenRegistryKey(registryStartupPoint, false, true);
+                        if (mainKey == null) continue;
                     }
                     catch (UnauthorizedAccessException e)
                     {

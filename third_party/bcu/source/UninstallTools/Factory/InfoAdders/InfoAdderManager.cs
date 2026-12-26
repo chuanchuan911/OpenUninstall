@@ -1,6 +1,8 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): block inferred or transferred provider commands including cached Oculus and protected Store commands.
+    Modified by OpenUninstall (2026): let the host validate and extract icons lazily in fast mode.
 */
 
 using System;
@@ -27,7 +29,7 @@ namespace UninstallTools.Factory.InfoAdders
             var defaultValues = new ApplicationUninstallerEntry();
             TargetProperties = typeof(ApplicationUninstallerEntry)
                 .GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                .Where(x => x.CanRead && x.CanWrite)
+                .Where(x => x.CanRead && x.CanWrite && x.Name != nameof(ApplicationUninstallerEntry.CustomNote))
                 .Where(x => IsTypeValid(x.PropertyType))
                  .ToDictionary(x => x.Name, x =>
                  {
@@ -75,7 +77,22 @@ namespace UninstallTools.Factory.InfoAdders
         /// </summary>
         public void AddMissingInformation(ApplicationUninstallerEntry target, bool skipRunLast = false)
         {
-            var adders = InfoAdders.Where(x => !skipRunLast || x.Priority > InfoAdderPriority.RunLast).ToList();
+            // Do not infer commands from local binaries, stale quiet strings or a SimpleDelete fallback.
+            if (ApplicationEntryTools.IsInventoryOnly(target))
+            {
+                target.UninstallString = target.QuietUninstallString = null;
+                target.UninstallerFullFilename = target.UninstallerLocation = null;
+                return;
+            }
+            if (target.UninstallerKind == UninstallerType.Steam)
+            {
+                new GenerateSteamHelperStrings().AddMissingInformation(target);
+                if (!target.UninstallPossible) return;
+            }
+            var lazyIcons = UninstallToolsGlobalConfig.FastStartupMode;
+            var adders = InfoAdders.Where(x =>
+                (!skipRunLast || x.Priority > InfoAdderPriority.RunLast) &&
+                (!lazyIcons || x is not (BasicIconGetter or FileIconGetter or KnownNameIconGetter))).ToList();
             var valueIsDefaultCache = new Dictionary<string, bool>();
 
             // Checks if the value is default, buffering the result
@@ -158,6 +175,24 @@ namespace UninstallTools.Factory.InfoAdders
         /// <param name="entryToMerge">Copy from this object</param>
         public void CopyMissingInformation(ApplicationUninstallerEntry baseEntry, ApplicationUninstallerEntry entryToMerge)
         {
+            if (ApplicationEntryTools.IsProvider(baseEntry) || ApplicationEntryTools.IsProvider(entryToMerge))
+            {
+                if (ApplicationEntryTools.AreEntriesRelated(baseEntry, entryToMerge) < 1) return;
+                baseEntry.IsProtected |= entryToMerge.IsProtected;
+                baseEntry.SystemComponent |= entryToMerge.SystemComponent;
+                if (baseEntry.UninstallerKind == UninstallerType.Steam)
+                    SteamFactory.CopyInstallation(baseEntry, entryToMerge);
+                if (ApplicationEntryTools.IsInventoryOnly(baseEntry))
+                {
+                    baseEntry.UninstallString = baseEntry.QuietUninstallString = null;
+                    baseEntry.UninstallerFullFilename = baseEntry.UninstallerLocation = null;
+                }
+                return;
+            }
+
+            baseEntry.IsProtected |= entryToMerge.IsProtected;
+            baseEntry.SystemComponent |= entryToMerge.SystemComponent;
+
             // If one of these is not null it will be merged by loop below. If both are not null they need special logic.
             if (baseEntry.StartupEntries != null && entryToMerge.StartupEntries != null)
             {
@@ -190,12 +225,8 @@ namespace UninstallTools.Factory.InfoAdders
             foreach (var property in NonUninstallerProperties)
                 CopyPropertyIfBetter(property, false);
 
-            // Make sure that all uninstaller-related properties are only copied when necessary, and that UninstallerKind 
-            // always changes together with the uninstall strings or we will get bugs elsewhere if there is a mismatch
-            if (baseEntry.UninstallerKind == UninstallerType.Unknown && entryToMerge.UninstallerKind != UninstallerType.Unknown || 
-                baseEntry.UninstallerKind == UninstallerType.SimpleDelete && entryToMerge.UninstallPossible || 
-                !baseEntry.UninstallPossible || 
-                entryToMerge.UninstallerKind == UninstallerType.PowerShell)
+            // Only transfer a command when the receiving entry has none and the source actually has one.
+            if (!baseEntry.UninstallPossible && !baseEntry.QuietUninstallPossible && entryToMerge.UninstallPossible)
             {
                 baseEntry.UninstallerKind = entryToMerge.UninstallerKind;
                 foreach (var property in UninstallerProperties)

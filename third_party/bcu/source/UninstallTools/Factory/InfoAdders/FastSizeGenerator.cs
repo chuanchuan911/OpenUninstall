@@ -2,6 +2,7 @@
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
     Modified by OpenUninstall (2026): replaced slow COM Scripting.FileSystemObject fallback with bounded, reparse-point-safe .NET directory size estimation.
+    Modified by OpenUninstall (2026): bound process exit and both output pipes for Everything queries.
 */
 
 using System;
@@ -9,7 +10,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
-using System.Threading.Tasks;
 using Klocman.Extensions;
 using Klocman.IO;
 using File = System.IO.File;
@@ -95,6 +95,7 @@ namespace UninstallTools.Factory.InfoAdders
 
                     foreach (var sub in dir.EnumerateDirectories())
                     {
+                        if (sw.ElapsedMilliseconds >= maxMs || stack.Count >= maxFiles) return total;
                         if ((sub.Attributes & FileAttributes.ReparsePoint) != 0)
                             continue;
                         stack.Push(sub);
@@ -112,7 +113,9 @@ namespace UninstallTools.Factory.InfoAdders
         private static FileSize EvGetSize(string path)
         {
             path = Path.GetFullPath(path);
-            var output = StartHelperAndReadOutput($"-size -a-d -size-leading-zero -no-digit-grouping -size-format 1 path:\"{path}\"").Result;
+            var esPath = Path.Combine(UninstallToolsGlobalConfig.AssemblyLocation, "es.exe");
+            var output = FactoryTools.ReadProcessOutput(esPath, $"-size -a-d -size-leading-zero -no-digit-grouping -size-format 1 path:\"{path}\"", Encoding.UTF8, 3000)
+                ?? throw new IOException("Everything size query unavailable.");
             var allResults = output.SplitNewlines(StringSplitOptions.RemoveEmptyEntries);
 
             long sum = 0;
@@ -122,54 +125,6 @@ namespace UninstallTools.Factory.InfoAdders
                 sum += long.Parse(split[0]);
             }
             return FileSize.FromBytes(sum);
-        }
-
-        private static async Task<string> StartHelperAndReadOutput(string args)
-        {
-            var esPath = Path.Combine(UninstallToolsGlobalConfig.AssemblyLocation, "es.exe");
-            if (!File.Exists(esPath)) throw new FileNotFoundException();
-
-            using (var process = Process.Start(new ProcessStartInfo(esPath, args)
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8
-            }))
-            {
-                if (process == null) throw new InvalidOperationException("Could not start a new process");
-
-                var timeoutTask = Task.Delay(TimeSpan.FromSeconds(40));
-                var readOutputTask = process.StandardOutput.ReadToEndAsync();
-                var readErrorTask = process.StandardError.ReadToEndAsync();
-
-                await Task.WhenAny(readOutputTask, timeoutTask);
-
-                if (!readOutputTask.IsCompleted)
-                {
-                    try
-                    {
-                        process.Kill();
-                    }
-                    catch
-                    {
-                        // Ignore exceptions from killing the process
-                    }
-                    throw new TimeoutException("es.exe appears to have hung");
-                }
-
-                var output = await readOutputTask;
-                var errorOutput = await readErrorTask;
-                process.WaitForExit();
-
-                if (process.ExitCode == 0) return output;
-
-                var message = string.IsNullOrWhiteSpace(errorOutput)
-                    ? "es.exe failed to connect to Everything"
-                    : "es.exe failed to connect to Everything: " + errorOutput.Trim();
-                throw new IOException(message, process.ExitCode);
-            }
         }
 
         public string[] RequiredValueNames { get; } = { nameof(ApplicationUninstallerEntry.InstallLocation) };

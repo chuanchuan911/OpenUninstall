@@ -28,15 +28,7 @@
     <ProjectReference Include="..\OpenUninstall.Core\OpenUninstall.Core.csproj" />
   </ItemGroup>
 
-  <!-- 自动复制 BCUninstaller 商店/Steam/Oculus 辅助程序到输出目录 -->
-  <Target Name="CopyBcuHelpers" AfterTargets="Build">
-    <ItemGroup>
-      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\StoreAppHelper.*" />
-      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\SteamHelper.*" />
-      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\OculusHelper.*" />
-    </ItemGroup>
-    <Copy SourceFiles="@(BcuHelperFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-  </Target>
+  <Import Project="..\BcuHelpers.targets" />
 
   <!-- 自动复制构建后的前端静态资源到 wwwroot -->
   <Target Name="CopyWebAssets" AfterTargets="Build" Condition="Exists('..\..\web\dist\index.html')">

@@ -1,0 +1,15 @@
+<Project>
+  <!-- All real inventory callers receive exactly the helpers that go in the package. -->
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\third_party\bcu\source\StoreAppHelper\StoreAppHelper.csproj;$(MSBuildThisFileDirectory)..\third_party\bcu\source\SteamHelper\SteamHelper.csproj;$(MSBuildThisFileDirectory)..\third_party\bcu\source\OculusHelper\OculusHelper.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+  <Target Name="CopyBcuHelpers" AfterTargets="Build">
+    <ItemGroup>
+      <BcuHelperName Include="StoreAppHelper;SteamHelper;OculusHelper" />
+      <BcuHelperBase Include="@(BcuHelperName->'$(MSBuildThisFileDirectory)..\third_party\bcu\bin\$(Configuration)\$(Platform)\%(Identity)')" />
+      <BcuHelperFiles Include="@(BcuHelperBase->'%(Identity).exe');@(BcuHelperBase->'%(Identity).dll');@(BcuHelperBase->'%(Identity).deps.json');@(BcuHelperBase->'%(Identity).runtimeconfig.json')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(BcuHelperFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

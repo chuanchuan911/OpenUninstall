@@ -1,6 +1,8 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): only use exact uninstall value names and ignore suffixed backup values.
+    Modified by OpenUninstall (2026): record missing machine inventory and root enumeration errors while keeping readable entries.
 */
 
 using System;
@@ -15,6 +17,7 @@ using Klocman.Tools;
 using Microsoft.Win32;
 using UninstallTools.Factory.InfoAdders;
 using UninstallTools.Properties;
+using UninstallTools.Uninstaller;
 
 namespace UninstallTools.Factory
 {
@@ -57,24 +60,21 @@ namespace UninstallTools.Factory
 
             progressCallback(new ListGenerationProgress(0, -1, Localisation.Progress_Registry_Gathering));
 
-            foreach (var kvp in GetParentRegistryKeys())
+            var results = new InventoryResult();
+            var native64 = ProcessTools.Is64BitProcess;
+            void ReadRoot(RegistryKey hive, string path, bool is64Bit, bool required = false)
             {
-                try
-                {
-                    uninstallerRegistryKeys.AddRange(
-                        kvp.Key.GetSubKeyNames()
-                            .Select(subkeyName => OpenSubKeySafe(kvp.Key, subkeyName))
-                            .Where(subkey => subkey != null)
-                            .Select(subkey => new KeyValuePair<RegistryKey, bool>(subkey, kvp.Value)));
-                }
-                catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException)
-                {
-                    Trace.WriteLine($@"Failed to enumerate registry key {kvp.Key.Name} - {ex}");
-                }
-                finally
-                {
-                    kvp.Key.Close();
-                }
+                if (!TryEnumerateRoot(() => hive.OpenSubKey(path), required, is64Bit, uninstallerRegistryKeys))
+                    results.IsIncomplete = true;
+            }
+
+            // A profile or alternate view may have no uninstall branch at all.
+            ReadRoot(Registry.LocalMachine, RegUninstallersKeyDirect, native64, required: true);
+            ReadRoot(Registry.CurrentUser, RegUninstallersKeyDirect, native64);
+            if (native64)
+            {
+                ReadRoot(Registry.LocalMachine, RegUninstallersKeyWow, false);
+                ReadRoot(Registry.CurrentUser, RegUninstallersKeyWow, false);
             }
 
             void WorkLogic(KeyValuePair<RegistryKey, bool> data, List<ApplicationUninstallerEntry> state)
@@ -116,7 +116,9 @@ namespace UninstallTools.Factory
 
             workSpreader.Start(dataBuckets, progressCallback);
 
-            return workSpreader.Join().SelectMany(x => x).ToList();
+            results.AddRange(workSpreader.Join().SelectMany(x => x));
+            if (results.Count == 0) results.IsIncomplete = true;
+            return results;
         }
 
         private static string GetAboutUrl(RegistryKey uninstallerKey)
@@ -177,27 +179,12 @@ namespace UninstallTools.Factory
 
         private static string GetUninstallString(RegistryKey uninstallerKey)
         {
-            return GetKeyFuzzy(uninstallerKey, RegistryNameUninstallString) ?? GetQuietUninstallString(uninstallerKey);
+            return uninstallerKey.GetStringSafe(RegistryNameUninstallString) ?? GetQuietUninstallString(uninstallerKey);
         }
 
         private static string GetQuietUninstallString(RegistryKey uninstallerKey)
         {
-            return GetKeyFuzzy(uninstallerKey, RegistryNameQuietUninstallString);
-        }
-
-        private static string GetKeyFuzzy(RegistryKey uninstallerKey, string keyName)
-        {
-            var uninstallString = uninstallerKey.GetStringSafe(keyName);
-            if (uninstallString == null)
-            {
-                // Handle hidden uninstall strings like UninstallString_hidden
-                uninstallString = uninstallerKey.GetValueNames()
-                    .Where(x => x.StartsWith(keyName, StringComparison.OrdinalIgnoreCase))
-                    .Select(uninstallerKey.GetStringSafe)
-                    .FirstOrDefault(x => !string.IsNullOrEmpty(x));
-            }
-
-            return uninstallString;
+            return uninstallerKey.GetStringSafe(RegistryNameQuietUninstallString);
         }
 
         private static DateTime GetInstallDate(RegistryKey uninstallerKey)
@@ -281,27 +268,27 @@ namespace UninstallTools.Factory
             }
         }
 
-        private static IEnumerable<KeyValuePair<RegistryKey, bool>> GetParentRegistryKeys()
+        private static bool TryEnumerateRoot(Func<RegistryKey> open, bool required, bool is64Bit,
+            ICollection<KeyValuePair<RegistryKey, bool>> keys)
         {
-            var keysToCheck = new List<KeyValuePair<RegistryKey, bool>>();
-
-            var hklm = Registry.LocalMachine;
-            var hkcu = Registry.CurrentUser;
-
-            if (ProcessTools.Is64BitProcess)
+            try
             {
-                keysToCheck.Add(new KeyValuePair<RegistryKey, bool>(OpenSubKeySafe(hklm, RegUninstallersKeyDirect), true));
-                keysToCheck.Add(new KeyValuePair<RegistryKey, bool>(OpenSubKeySafe(hkcu, RegUninstallersKeyDirect), true));
-
-                keysToCheck.Add(new KeyValuePair<RegistryKey, bool>(OpenSubKeySafe(hklm, RegUninstallersKeyWow), false));
-                keysToCheck.Add(new KeyValuePair<RegistryKey, bool>(OpenSubKeySafe(hkcu, RegUninstallersKeyWow), false));
+                using var root = open();
+                if (root == null) return !required;
+                var names = root.GetSubKeyNames();
+                var before = keys.Count;
+                foreach (var name in names)
+                {
+                    var key = OpenSubKeySafe(root, name);
+                    if (key != null) keys.Add(new KeyValuePair<RegistryKey, bool>(key, is64Bit));
+                }
+                return names.Length == 0 || keys.Count > before;
             }
-            else
+            catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException)
             {
-                keysToCheck.Add(new KeyValuePair<RegistryKey, bool>(OpenSubKeySafe(hklm, RegUninstallersKeyDirect), false));
-                keysToCheck.Add(new KeyValuePair<RegistryKey, bool>(OpenSubKeySafe(hkcu, RegUninstallersKeyDirect), false));
+                Trace.WriteLine($@"Failed to open or enumerate uninstall registry root - {ex}");
+                return false;
             }
-            return keysToCheck.Where(x => x.Key != null);
         }
 
         private static UninstallerType GetUninstallerType(RegistryKey uninstallerKey)
@@ -373,11 +360,14 @@ namespace UninstallTools.Factory
 
             // Corner case with some microsoft application installations.
             // They will sometimes create a naked registry key (product code as reg name) with only the display name value.
-            if (tempEntry.UninstallerKind != UninstallerType.Msiexec && tempEntry.BundleProviderKey != Guid.Empty
-                && !tempEntry.UninstallPossible && !tempEntry.QuietUninstallPossible)
+            if (string.IsNullOrWhiteSpace(tempEntry.UninstallString) &&
+                string.IsNullOrWhiteSpace(tempEntry.QuietUninstallString) &&
+                Guid.TryParseExact(tempEntry.RegistryKeyName, "B", out var product) &&
+                product != Guid.Empty && tempEntry.BundleProviderKey == product &&
+                _windowsInstallerValidGuids.Contains(product))
             {
-                if (_windowsInstallerValidGuids.Contains(tempEntry.BundleProviderKey))
-                    tempEntry.UninstallerKind = UninstallerType.Msiexec;
+                tempEntry.UninstallerKind = UninstallerType.Msiexec;
+                tempEntry.UninstallString = UninstallManager.GetMsiString(product, MsiUninstallModes.Uninstall);
             }
 
             return tempEntry;

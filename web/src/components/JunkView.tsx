@@ -14,10 +14,14 @@ import {
 import type { CleanJunkResult, JunkItem, ProgressEvent } from "../types";
 import { formatSizeKb } from "../lib/themes";
 import { bridge } from "../lib/bridge";
-import { reconcileJunkSelection } from "../lib/safetyLogic";
 
 interface JunkViewProps {
   items: JunkItem[];
+  selectedIds: Set<string>;
+  setSelectedIds: React.Dispatch<React.SetStateAction<Set<string>>>;
+  error: string;
+  onBusy: (busy: boolean) => void;
+  onInvalidate: () => void;
   scanning: boolean;
   progress: ProgressEvent | null;
   targetLabel: string;
@@ -31,6 +35,11 @@ type JunkFilter = "all" | "safe" | "files" | "registry";
 
 export function JunkView({
   items,
+  selectedIds,
+  setSelectedIds,
+  error,
+  onBusy,
+  onInvalidate,
   scanning,
   progress,
   targetLabel,
@@ -42,26 +51,15 @@ export function JunkView({
   const [customName, setCustomName] = useState("");
   const [customPublisher, setCustomPublisher] = useState("");
   const [filter, setFilter] = useState<JunkFilter>("all");
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => {
-    const set = new Set<string>();
-    for (const j of items) if (j.defaultChecked && j.safetyAllowed) set.add(j.id);
-    return set;
-  });
   const [cleaning, setCleaning] = useState(false);
   const cleaningRef = useRef(false);
   const [lastClean, setLastClean] = useState<CleanJunkResult | null>(null);
-  const prevItemIdsRef = useRef<Set<string>>(new Set(items.map((j) => j.id)));
-
   useEffect(() => {
-    if (items.length === 0 && scanning) {
+    if (scanning || !targetLabel) {
       setLastClean(null);
+      setFilter("all");
     }
-    setSelectedIds((prev) => {
-      const { nextSelected, nextKnownIds } = reconcileJunkSelection(prev, prevItemIdsRef.current, items);
-      prevItemIdsRef.current = nextKnownIds;
-      return nextSelected;
-    });
-  }, [items, scanning]);
+  }, [scanning, targetLabel]);
 
   const filtered = useMemo(() => {
     return items.filter((j) => {
@@ -73,6 +71,8 @@ export function JunkView({
     });
   }, [items, filter]);
 
+  const visibleSelection = filtered.filter(j => j.safetyAllowed && selectedIds.has(j.id));
+  const hidden = selectedIds.size - visibleSelection.length;
   const selectedSizeKb = useMemo(
     () => items.filter((j) => selectedIds.has(j.id)).reduce((acc, j) => acc + Math.max(0, j.sizeKb), 0),
     [items, selectedIds]
@@ -89,37 +89,34 @@ export function JunkView({
 
   const selectRecommended = () => {
     const next = new Set<string>();
-    for (const j of items) if (j.defaultChecked && j.safetyAllowed) next.add(j.id);
+    for (const j of filtered) if (j.defaultChecked && j.safetyAllowed) next.add(j.id);
     setSelectedIds(next);
   };
 
   const handleClean = async () => {
-    if (selectedIds.size === 0 || cleaningRef.current) return;
+    if (!selectedIds.size || hidden || scanning || cleaningRef.current || !targetLabel) return;
+    onBusy(true);
+    setLastClean(null);
     cleaningRef.current = true;
     setCleaning(true);
-    const ids = Array.from(selectedIds);
+    const ids = visibleSelection.map(j => j.id);
     try {
-      const res = await bridge.cleanJunk(ids, targetLabel || customName || "junk-cleanup");
+      const res = await bridge.cleanJunk(ids, targetLabel);
+      if (!res || !Array.isArray(res.errors)) throw new Error("宿主未返回有效清理结果");
       setLastClean(res);
-      const removed = new Set(res.cleanedIds ?? (res.ok ? ids : []));
-      if (removed.size > 0) {
-        setSelectedIds((prev) => {
-          const next = new Set(prev);
-          for (const id of removed) next.delete(id);
-          return next;
-        });
-      }
       onCleaned(res, ids);
       if (res.ok) {
-        onToast(`已安全移入回收站 ${res.deleted} 项残留`);
+        onToast(`已处理 ${res.deleted} 项残留`);
       } else if (res.deleted > 0) {
-        onToast(`已移入回收站 ${res.deleted} 项，${res.failed} 项失败或被拦截`);
+        onToast(`已处理 ${res.deleted} 项，${res.failed} 项失败或被拦截`);
       } else {
         onToast(res.errors[0] || `清理失败：共 ${res.failed} 项未完成`);
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : String(err));
+      onInvalidate();
+      onToast("清理状态未确认，请重新扫描。" + (err instanceof Error ? err.message : String(err)));
     } finally {
+      onBusy(false);
       cleaningRef.current = false;
       setCleaning(false);
     }
@@ -127,7 +124,9 @@ export function JunkView({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (scanning || cleaning || !customName.trim()) return;
+    if (scanning || cleaningRef.current || !customName.trim()) return;
+    setFilter("all");
+    setLastClean(null);
     onScanByName(customName.trim(), customPublisher.trim());
   };
 
@@ -140,7 +139,7 @@ export function JunkView({
         <div className="max-w-[920px] mx-auto px-8 py-8 space-y-7">
           {/* Editorial Title + Command Search */}
           <div className="space-y-4">
-            <div className="flex items-baseline justify-between gap-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-4">
               <div>
                 <h1
                   className="text-[22px] font-semibold tracking-[-0.02em]"
@@ -149,19 +148,19 @@ export function JunkView({
                   深度残留扫描
                 </h1>
                 <p className="text-[12.5px] mt-1" style={{ color: "var(--ink-muted)" }}>
-                  排查 AppData、ProgramData、注册表软件键与快捷方式残留，清理前自动写入可回滚批次清单
+                  排查目录、文件、注册表与快捷方式残留。请核对每个路径，移入回收站的文件仍会占用空间。
                 </p>
               </div>
               {targetLabel && (
-                <span className="text-[12px] shrink-0" style={{ color: "var(--ink-secondary)" }}>
+                <span className="text-[12px] min-w-0 break-all" style={{ color: "var(--ink-secondary)" }}>
                   目标：{targetLabel}
                 </span>
               )}
             </div>
 
-            <form onSubmit={handleSubmit} className="flex items-center gap-2">
+            <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
               <div
-                className="flex-1 h-10.5 rounded-xl border flex items-center px-3.5 gap-2.5"
+                className="flex-1 min-w-[160px] h-10.5 rounded-xl border flex items-center px-3.5 gap-2.5"
                 style={{
                   backgroundColor: "var(--bg-control)",
                   borderColor: "var(--hairline)",
@@ -170,8 +169,13 @@ export function JunkView({
                 <Search className="w-4 h-4 shrink-0" style={{ color: "var(--ink-muted)" }} />
                 <input
                   type="text"
+                  aria-label="软件名称"
+                  disabled={scanning || cleaning}
                   value={customName}
-                  onChange={(e) => setCustomName(e.target.value)}
+                  onChange={(e) => {
+                    if (targetLabel) onInvalidate();
+                    setCustomName(e.target.value);
+                  }}
                   placeholder="输入已卸载软件名称（例如 WeChat、Adobe、360…）"
                   className="w-full bg-transparent text-[13px] outline-none"
                   style={{ color: "var(--ink-primary)" }}
@@ -179,8 +183,13 @@ export function JunkView({
               </div>
               <input
                 type="text"
+                aria-label="发布商"
+                disabled={scanning || cleaning}
                 value={customPublisher}
-                onChange={(e) => setCustomPublisher(e.target.value)}
+                onChange={(e) => {
+                  if (targetLabel) onInvalidate();
+                  setCustomPublisher(e.target.value);
+                }}
                 placeholder="发布商（可选）"
                 className="w-40 h-10.5 rounded-xl border px-3.5 text-[13px] outline-none"
                 style={{
@@ -236,7 +245,7 @@ export function JunkView({
                   <div className="min-w-0">
                     <div className="text-[13px] font-medium">
                       {lastClean.ok
-                        ? `已安全移入回收站 ${lastClean.deleted} 项（释放 ${formatSizeKb(lastClean.freedKb)}）`
+                        ? `已处理 ${lastClean.deleted} 项残留`
                         : `清理结果：成功 ${lastClean.deleted} 项，失败/拦截 ${lastClean.failed} 项`}
                     </div>
                     {lastClean.manifestPath && (
@@ -247,6 +256,7 @@ export function JunkView({
                 {lastClean.manifestPath && (
                   <button
                     type="button"
+                    disabled={cleaning || scanning}
                     onClick={onGoToRecovery}
                     className="h-8 px-3.5 rounded-lg text-[12px] font-medium cursor-pointer shrink-0"
                     style={{ backgroundColor: "var(--success)", color: "#ffffff" }}
@@ -277,6 +287,8 @@ export function JunkView({
                 {progress?.message || "正在通过 BCUninstaller 多引擎交叉比对"}
               </div>
             </div>
+          ) : error ? (
+            <p role="alert" className="break-all" style={{ color: "var(--danger)" }}>{error}</p>
           ) : items.length === 0 ? (
             <div
               className="py-24 border-t flex flex-col items-center justify-center text-center gap-2"
@@ -284,20 +296,20 @@ export function JunkView({
             >
               <Sparkles className="w-6 h-6 opacity-35 mb-1" style={{ color: "var(--ink-muted)" }} />
               <div className="text-[14px] font-medium" style={{ color: "var(--ink-secondary)" }}>
-                输入软件名开始扫描，或在「应用」页面选中程序后点击深度扫残留
+                {targetLabel ? "当前没有可显示的残留项" : "输入软件名开始扫描，或在「应用」页面选择程序后扫描残留"}
               </div>
               <div className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
-                所有扫描结果会按置信度分级，默认仅勾选高置信安全项，绝不误删系统目录
+                默认勾选由宿主推荐的可处理项，请先复核再清理。
               </div>
             </div>
           ) : (
             <div className="space-y-3">
               {/* Filter & Selection Strip */}
               <div
-                className="flex items-center justify-between gap-2 pb-2 border-b"
+                className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b"
                 style={{ borderColor: "var(--hairline)" }}
               >
-                <div className="flex items-center gap-5">
+                <div className="flex flex-wrap items-center gap-5">
                   {(
                     [
                       ["all", `全部 ${items.length}`],
@@ -309,6 +321,8 @@ export function JunkView({
                     <button
                       key={k}
                       type="button"
+                      aria-pressed={filter === k}
+                      disabled={cleaning}
                       onClick={() => setFilter(k)}
                       className="relative pb-1.5 text-[12.5px] font-medium cursor-pointer transition-colors"
                       style={{ color: filter === k ? "var(--ink-primary)" : "var(--ink-muted)" }}
@@ -327,6 +341,8 @@ export function JunkView({
                 <div className="flex items-center gap-3 text-[12px]">
                   <button
                     type="button"
+                    disabled={cleaning}
+                    title="仅保留当前筛选中的推荐项"
                     onClick={selectRecommended}
                     className="cursor-pointer hover:opacity-80"
                     style={{ color: "var(--ink-secondary)" }}
@@ -335,6 +351,7 @@ export function JunkView({
                   </button>
                   <button
                     type="button"
+                    disabled={cleaning}
                     onClick={() => setSelectedIds(new Set())}
                     className="cursor-pointer hover:opacity-80"
                     style={{ color: "var(--ink-muted)" }}
@@ -344,6 +361,14 @@ export function JunkView({
                 </div>
               </div>
 
+              {hidden > 0 && (
+                <p role="status" className="text-[12px]" style={{ color: "var(--warning)" }}>
+                  筛选隐藏了 {hidden} 个已勾选项，请显示全部复核，或仅选当前筛选的安全推荐项。
+                  <button type="button" className="underline cursor-pointer" onClick={() => setFilter("all")}>显示全部</button>
+                </p>
+              )}
+              {!filtered.length && <p className="text-[12px]">当前筛选没有匹配的残留项。</p>}
+
               {/* Clean Hairline Rows */}
               <div className="divide-y" style={{ borderColor: "var(--hairline)" }}>
                 {filtered.map((j) => {
@@ -351,10 +376,14 @@ export function JunkView({
                   const isSafe = j.confidence === "veryGood" || j.confidence === "good";
                   const Icon = j.kind === "dir" ? Folder : j.kind === "file" ? FileText : Database;
                   return (
-                    <div
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={checked}
+                      disabled={cleaning || !j.safetyAllowed}
                       key={j.id}
-                      onClick={() => j.safetyAllowed && toggle(j.id)}
-                      className="py-3 px-2 flex items-start gap-3 transition-colors"
+                      onClick={() => toggle(j.id)}
+                      className="w-full text-left py-3 px-2 flex items-start gap-3 transition-colors"
                       style={{
                         borderColor: "var(--hairline)",
                         opacity: j.safetyAllowed ? 1 : 0.45,
@@ -404,7 +433,7 @@ export function JunkView({
                           {formatSizeKb(j.sizeKb)}
                         </div>
                       )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -416,7 +445,7 @@ export function JunkView({
       {/* Bottom Action Footer */}
       {items.length > 0 && (
         <div
-          className="h-14 px-8 border-t flex items-center justify-between gap-4 shrink-0"
+          className="min-h-14 py-2 px-8 border-t flex flex-wrap items-center justify-between gap-2 shrink-0"
           style={{
             backgroundColor: "var(--bg-stage)",
             borderColor: "var(--hairline)",
@@ -426,18 +455,18 @@ export function JunkView({
             <ShieldCheck className="w-4 h-4" style={{ color: "var(--success)" }} />
             <span className="tabular-nums">
               已勾选 {selectedIds.size} / {items.length} 项
-              {selectedSizeKb > 0 ? ` · 预计释放 ${formatSizeKb(selectedSizeKb)}` : ""}
+              {selectedSizeKb > 0 ? ` · 估算大小 ${formatSizeKb(selectedSizeKb)}` : ""}
             </span>
           </div>
           <button
             type="button"
-            disabled={cleaning || selectedIds.size === 0}
+            disabled={cleaning || scanning || !!hidden || !selectedIds.size}
             onClick={handleClean}
             className="h-9.5 px-5 rounded-xl font-medium text-[13px] flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
             style={{ backgroundColor: "var(--danger)", color: "#ffffff" }}
           >
             {cleaning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-            <span>安全移入回收站</span>
+            <span>{cleaning ? "正在处理…" : "清理选中项并移入回收站"}</span>
           </button>
         </div>
       )}

@@ -1,4 +1,5 @@
 <Project>
+	<!-- Modified by OpenUninstall (2026), Apache-2.0. Let the SDK select desktop targets and guard the optional Debug ruleset. -->
 	<PropertyGroup>
 		<Version>6.3</Version>
 
@@ -16,7 +17,6 @@
 		<Deterministic>true</Deterministic>
 
 		<UseWindowsForms>true</UseWindowsForms>
-		<ImportWindowsDesktopTargets>true</ImportWindowsDesktopTargets>
 
 		<TargetZone>LocalIntranet</TargetZone>
 		<GenerateManifests>false</GenerateManifests>
@@ -54,7 +54,7 @@
 
 	<PropertyGroup Condition="'$(Configuration)'=='Debug'">
 		<DebugType>full</DebugType>
-		<CodeAnalysisRuleSet>ExtendedDesignGuidelineRules.ruleset</CodeAnalysisRuleSet>
+		<CodeAnalysisRuleSet Condition="Exists('$(MSBuildThisFileDirectory)ExtendedDesignGuidelineRules.ruleset')">$(MSBuildThisFileDirectory)ExtendedDesignGuidelineRules.ruleset</CodeAnalysisRuleSet>
 		<CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
 	</PropertyGroup>
 	

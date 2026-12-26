@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): distinguish manual review from a questionable directory name.
 */
 
 using UninstallTools.Properties;
@@ -12,6 +13,9 @@ namespace UninstallTools.Junk.Confidence
     /// </summary>
     public static class ConfidenceRecords
     {
+        // Explicit ownership of a record does not make its removal safe (e.g. COM and MSI metadata).
+        internal static readonly ConfidenceRecord ManualReview = new(0, Localisation.Confidence_Questionable);
+
         public static readonly ConfidenceRecord CompanyNameDidNotMatch = new(-2, Localisation.ConfidencePart_CompanyNameDidNotMatch);
 
         public static readonly ConfidenceRecord CompanyNameMatch = new(4, Localisation.ConfidencePart_CompanyNameMatch);

@@ -1,0 +1,1163 @@
+{
+  "baseline": "7561e2e2cd6e4c2056752a844a55580610d91ecc",
+  "counts": {
+    "baseline": 1848,
+    "union": 1967,
+    "present": 1967,
+    "hashed": 1965,
+    "by_status": {
+      "修改": 130,
+      "新增": 119,
+      "未变": 1718
+    },
+    "by_scope": {
+      "BCU 产品源码": 197,
+      "BCU 仅 None": 16,
+      "BCU 未纳入": 1498,
+      "Web 入口与静态资源": 3,
+      "Web 入口依赖": 16,
+      "Web 工具与依赖": 5,
+      "Web 测试与样本": 6,
+      "Web 类型引用": 1,
+      "文档与审计记录": 30,
+      "构建、验包与 CI": 9,
+      "测试源码": 24,
+      "测试脚本与夹具": 7,
+      "清单工具与证据": 12,
+      "自有产品源码": 26,
+      "资源与清单输入": 75,
+      "随包声明来源": 1,
+      "随包材料": 25,
+      "项目与构建配置": 15,
+      "验包对照资源": 1
+    },
+    "by_module": {
+      ".github": 5,
+      "BCU/BCU-console": 2,
+      "BCU/BCU-launcher": 4,
+      "BCU/BulkCrapUninstaller": 701,
+      "BCU/BulkCrapUninstallerTests": 10,
+      "BCU/HelperTools": 6,
+      "BCU/KlocTools": 362,
+      "BCU/NBug_custom": 156,
+      "BCU/NetSettingBinder": 10,
+      "BCU/ObjectListView": 75,
+      "BCU/OculusHelper": 4,
+      "BCU/PortableSettingsProvider": 4,
+      "BCU/ScriptHelper": 4,
+      "BCU/SimpleTreeMap": 10,
+      "BCU/SimpleTreeMapTests": 9,
+      "BCU/SteamHelper": 8,
+      "BCU/StoreAppHelper": 5,
+      "BCU/UninstallTools": 234,
+      "BCU/UninstallerAutomatizer": 58,
+      "BCU/UniversalUninstaller": 93,
+      "BCU/WinUpdateHelper": 5,
+      "BCU/仓库": 26,
+      "BCU/共享": 6,
+      "BcuHelpers.targets": 1,
+      "OpenUninstall.Cli": 4,
+      "OpenUninstall.Core": 18,
+      "OpenUninstall.Host": 9,
+      "OpenUninstall.Host.Tests": 4,
+      "OpenUninstall.ProviderAudit.Tests": 2,
+      "OpenUninstall.Tests": 21,
+      "assets": 2,
+      "docs": 34,
+      "third_party": 19,
+      "tools": 11,
+      "web": 31,
+      "根目录": 14
+    },
+    "prior_records": {
+      "仅名称命中": 1,
+      "未匹配": 1197,
+      "逐文件表": 769
+    },
+    "production_prior_records": {
+      "逐文件表": 223
+    },
+    "review_input_records": {
+      "逐文件表": 428
+    }
+  },
+  "hash_exclusions": [
+    "docs/audit/evidence/file-inventory.json",
+    "docs/audit/file-inventory.csv"
+  ],
+  "absent": [],
+  "msbuild": {
+    "configuration": "Release|x64",
+    "projects": {
+      "src/OpenUninstall.Cli/OpenUninstall.Cli.csproj": {
+        "assembly": "oucli",
+        "output": "Exe",
+        "references": [
+          "src/OpenUninstall.Core/OpenUninstall.Core.csproj",
+          "third_party/bcu/source/OculusHelper/OculusHelper.csproj",
+          "third_party/bcu/source/SteamHelper/SteamHelper.csproj",
+          "third_party/bcu/source/StoreAppHelper/StoreAppHelper.csproj"
+        ],
+        "items": {
+          "Compile": 3,
+          "EmbeddedResource": 0,
+          "Content": 0,
+          "Resource": 0,
+          "Page": 0,
+          "ApplicationDefinition": 0,
+          "AdditionalFiles": 0,
+          "None": 0,
+          "ProjectReference": 4
+        },
+        "role": "entry"
+      },
+      "src/OpenUninstall.Core/OpenUninstall.Core.csproj": {
+        "assembly": "OpenUninstall.Core",
+        "output": "Library",
+        "references": [
+          "third_party/bcu/source/KlocTools/KlocTools.csproj",
+          "third_party/bcu/source/UninstallTools/UninstallTools.csproj"
+        ],
+        "items": {
+          "Compile": 17,
+          "EmbeddedResource": 0,
+          "Content": 0,
+          "Resource": 0,
+          "Page": 0,
+          "ApplicationDefinition": 0,
+          "AdditionalFiles": 0,
+          "None": 0,
+          "ProjectReference": 2
+        },
+        "role": "library"
+      },
+      "src/OpenUninstall.Host.Tests/OpenUninstall.Host.Tests.csproj": {
+        "assembly": "OpenUninstall.Host.Tests",
+        "output": "Exe",
+        "references": [
+          "src/OpenUninstall.Core/OpenUninstall.Core.csproj"
+        ],
+        "items": {
+          "Compile": 6,
+          "EmbeddedResource": 0,
+          "Content": 0,
+          "Resource": 0,
+          "Page": 0,
+          "ApplicationDefinition": 0,
+          "AdditionalFiles": 0,
+          "None": 0,
+          "ProjectReference": 1
+        },
+        "role": "test"
+      },
+      "src/OpenUninstall.Host/OpenUninstall.Host.csproj": {
+        "assembly": "OpenUninstall",
+        "output": "WinExe",
+        "references": [
+          "src/OpenUninstall.Core/OpenUninstall.Core.csproj",
+          "third_party/bcu/source/OculusHelper/OculusHelper.csproj",
+          "third_party/bcu/source/SteamHelper/SteamHelper.csproj",
+          "third_party/bcu/source/StoreAppHelper/StoreAppHelper.csproj"
+        ],
+        "items": {
+          "Compile": 6,
+          "EmbeddedResource": 0,
+          "Content": 0,
+          "Resource": 1,
+          "Page": 1,
+          "ApplicationDefinition": 1,
+          "AdditionalFiles": 0,
+          "None": 0,
+          "ProjectReference": 4
+        },
+        "role": "entry"
+      },
+      "src/OpenUninstall.ProviderAudit.Tests/OpenUninstall.ProviderAudit.Tests.csproj": {
+        "assembly": "OpenUninstall.ProviderAudit.Tests",
+        "output": "Exe",
+        "references": [
+          "third_party/bcu/source/OculusHelper/OculusHelper.csproj",
+          "third_party/bcu/source/SteamHelper/SteamHelper.csproj",
+          "third_party/bcu/source/StoreAppHelper/StoreAppHelper.csproj",
+          "third_party/bcu/source/UninstallTools/UninstallTools.csproj"
+        ],
+        "items": {
+          "Compile": 2,
+          "EmbeddedResource": 0,
+          "Content": 0,
+          "Resource": 0,
+          "Page": 0,
+          "ApplicationDefinition": 0,
+          "AdditionalFiles": 0,
+          "None": 0,
+          "ProjectReference": 4
+        },
+        "role": "test"
+      },
+      "src/OpenUninstall.Tests/OpenUninstall.Tests.csproj": {
+        "assembly": "OpenUninstall.Tests",
+        "output": "Exe",
+        "references": [
+          "src/OpenUninstall.Cli/OpenUninstall.Cli.csproj",
+          "src/OpenUninstall.Core/OpenUninstall.Core.csproj",
+          "third_party/bcu/source/OculusHelper/OculusHelper.csproj",
+          "third_party/bcu/source/SteamHelper/SteamHelper.csproj",
+          "third_party/bcu/source/StoreAppHelper/StoreAppHelper.csproj"
+        ],
+        "items": {
+          "Compile": 20,
+          "EmbeddedResource": 0,
+          "Content": 0,
+          "Resource": 0,
+          "Page": 0,
+          "ApplicationDefinition": 0,
+          "AdditionalFiles": 0,
+          "None": 0,
+          "ProjectReference": 5
+        },
+        "role": "test"
+      },
+      "third_party/bcu/source/KlocTools/KlocTools.csproj": {
+        "assembly": "KlocTools",
+        "output": "Library",
+        "references": [],
+        "items": {
+          "Compile": 64,
+          "EmbeddedResource": 46,
+          "Content": 0,
+          "Resource": 0,
+          "Page": 0,
+          "ApplicationDefinition": 0,
+          "AdditionalFiles": 0,
+          "None": 5,
+          "ProjectReference": 0
+        },
+        "role": "library"
+      },
+      "third_party/bcu/source/OculusHelper/OculusHelper.csproj": {
+        "assembly": "OculusHelper",
+        "output": "Exe",
+        "references": [
+          "third_party/bcu/source/KlocTools/KlocTools.csproj"
+        ],
+        "items": {
+          "Compile": 8,
+          "EmbeddedResource": 0,
+          "Content": 0,
+          "Resource": 0,
+          "Page": 0,
+          "ApplicationDefinition": 0,
+          "AdditionalFiles": 0,
+          "None": 1,
+          "ProjectReference": 1
+        },
+        "role": "entry"
+      },
+      "third_party/bcu/source/SteamHelper/SteamHelper.csproj": {
+        "assembly": "SteamHelper",
+        "output": "Exe",
+        "references": [
+          "third_party/bcu/source/KlocTools/KlocTools.csproj"
+        ],
+        "items": {
+          "Compile": 10,
+          "EmbeddedResource": 0,
+          "Content": 0,
+          "Resource": 0,
+          "Page": 0,
+          "ApplicationDefinition": 0,
+          "AdditionalFiles": 0,
+          "None": 3,
+          "ProjectReference": 1
+        },
+        "role": "entry"
+      },
+      "third_party/bcu/source/StoreAppHelper/StoreAppHelper.csproj": {
+        "assembly": "StoreAppHelper",
+        "output": "Exe",
+        "references": [],
+        "items": {
+          "Compile": 8,
+          "EmbeddedResource": 0,
+          "Content": 0,
+          "Resource": 0,
+          "Page": 0,
+          "ApplicationDefinition": 0,
+          "AdditionalFiles": 0,
+          "None": 2,
+          "ProjectReference": 0
+        },
+        "role": "entry"
+      },
+      "third_party/bcu/source/UninstallTools/UninstallTools.csproj": {
+        "assembly": "UninstallTools",
+        "output": "Library",
+        "references": [
+          "third_party/bcu/source/KlocTools/KlocTools.csproj"
+        ],
+        "items": {
+          "Compile": 127,
+          "EmbeddedResource": 23,
+          "Content": 0,
+          "Resource": 0,
+          "Page": 0,
+          "ApplicationDefinition": 0,
+          "AdditionalFiles": 0,
+          "None": 11,
+          "ProjectReference": 1
+        },
+        "role": "library"
+      }
+    },
+    "entry_points": [
+      "src/OpenUninstall.Cli/OpenUninstall.Cli.csproj",
+      "src/OpenUninstall.Host/OpenUninstall.Host.csproj",
+      "third_party/bcu/source/OculusHelper/OculusHelper.csproj",
+      "third_party/bcu/source/SteamHelper/SteamHelper.csproj",
+      "third_party/bcu/source/StoreAppHelper/StoreAppHelper.csproj"
+    ],
+    "production_projects": 8,
+    "test_projects": 3,
+    "item_instances": {
+      "Compile": 271,
+      "EmbeddedResource": 69,
+      "Content": 0,
+      "Resource": 1,
+      "Page": 1,
+      "ApplicationDefinition": 1,
+      "AdditionalFiles": 0,
+      "None": 22,
+      "ProjectReference": 23
+    },
+    "unique_files": {
+      "Compile": 247,
+      "EmbeddedResource": 69,
+      "Content": 0,
+      "Resource": 1,
+      "Page": 1,
+      "ApplicationDefinition": 1,
+      "AdditionalFiles": 0,
+      "None": 18,
+      "ProjectReference": 7
+    },
+    "compile": {
+      "production": 223,
+      "own_production": 26,
+      "bcu_production": 197,
+      "tests_including_links": 27,
+      "test_only": 24,
+      "production_and_tests": [
+        "src/OpenUninstall.Host/HostLifetime.cs",
+        "src/OpenUninstall.Host/HostPolicy.cs",
+        "src/OpenUninstall.Host/StartupOptions.cs"
+      ],
+      "shared": {
+        "src/OpenUninstall.Host/HostLifetime.cs": [
+          "src/OpenUninstall.Host.Tests/OpenUninstall.Host.Tests.csproj",
+          "src/OpenUninstall.Host/OpenUninstall.Host.csproj"
+        ],
+        "src/OpenUninstall.Host/HostPolicy.cs": [
+          "src/OpenUninstall.Host.Tests/OpenUninstall.Host.Tests.csproj",
+          "src/OpenUninstall.Host/OpenUninstall.Host.csproj"
+        ],
+        "src/OpenUninstall.Host/StartupOptions.cs": [
+          "src/OpenUninstall.Host.Tests/OpenUninstall.Host.Tests.csproj",
+          "src/OpenUninstall.Host/OpenUninstall.Host.csproj"
+        ],
+        "src/OpenUninstall.Tests/BcuProviderAuditTests.cs": [
+          "src/OpenUninstall.ProviderAudit.Tests/OpenUninstall.ProviderAudit.Tests.csproj",
+          "src/OpenUninstall.Tests/OpenUninstall.Tests.csproj"
+        ],
+        "third_party/bcu/source/GlobalAssemblyInfo.cs": [
+          "third_party/bcu/source/KlocTools/KlocTools.csproj",
+          "third_party/bcu/source/OculusHelper/OculusHelper.csproj",
+          "third_party/bcu/source/SteamHelper/SteamHelper.csproj",
+          "third_party/bcu/source/StoreAppHelper/StoreAppHelper.csproj",
+          "third_party/bcu/source/UninstallTools/UninstallTools.csproj"
+        ],
+        "third_party/bcu/source/HelperTools/HelperTools.cs": [
+          "third_party/bcu/source/KlocTools/KlocTools.csproj",
+          "third_party/bcu/source/OculusHelper/OculusHelper.csproj",
+          "third_party/bcu/source/SteamHelper/SteamHelper.csproj",
+          "third_party/bcu/source/StoreAppHelper/StoreAppHelper.csproj",
+          "third_party/bcu/source/UninstallTools/UninstallTools.csproj"
+        ],
+        "third_party/bcu/source/HelperTools/LogWriter.cs": [
+          "third_party/bcu/source/KlocTools/KlocTools.csproj",
+          "third_party/bcu/source/OculusHelper/OculusHelper.csproj",
+          "third_party/bcu/source/SteamHelper/SteamHelper.csproj",
+          "third_party/bcu/source/StoreAppHelper/StoreAppHelper.csproj",
+          "third_party/bcu/source/UninstallTools/UninstallTools.csproj"
+        ],
+        "third_party/bcu/source/HelperTools/ResultWin32.cs": [
+          "third_party/bcu/source/KlocTools/KlocTools.csproj",
+          "third_party/bcu/source/OculusHelper/OculusHelper.csproj",
+          "third_party/bcu/source/SteamHelper/SteamHelper.csproj",
+          "third_party/bcu/source/StoreAppHelper/StoreAppHelper.csproj",
+          "third_party/bcu/source/UninstallTools/UninstallTools.csproj"
+        ],
+        "third_party/bcu/source/HelperTools/ResultWin32Extensions.cs": [
+          "third_party/bcu/source/KlocTools/KlocTools.csproj",
+          "third_party/bcu/source/OculusHelper/OculusHelper.csproj",
+          "third_party/bcu/source/SteamHelper/SteamHelper.csproj",
+          "third_party/bcu/source/StoreAppHelper/StoreAppHelper.csproj",
+          "third_party/bcu/source/UninstallTools/UninstallTools.csproj"
+        ]
+      }
+    },
+    "not_compiled_under_src": []
+  },
+  "resx": {
+    "third_party/bcu/source/KlocTools/Properties/Localisation.ar.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.cs.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.de.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.el.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.es.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.fr.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.hu.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.it.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.ja.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.ko.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.nl.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.pl.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.pt-BR.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.pt.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.ru.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.sl.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.sv.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.tr.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.uk.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.vi.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.zh-Hans.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Properties/Localisation.zh-Hant.resx": {
+      "data": 58,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.ar.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.cs.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.de.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.el.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.es.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.fr.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.hu.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.it.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.ja.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.ko.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.nl.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.pl.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.pt-BR.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.pt.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.ru.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.sl.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.sv.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.tr.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.uk.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.vi.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.zh-Hans.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/KlocTools/Resources/CommonStrings.zh-Hant.resx": {
+      "data": 1,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.ar.resx": {
+      "data": 144,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.cs.resx": {
+      "data": 144,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.de.resx": {
+      "data": 153,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.el.resx": {
+      "data": 154,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.es.resx": {
+      "data": 153,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.fr.resx": {
+      "data": 154,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.hu.resx": {
+      "data": 154,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.it.resx": {
+      "data": 153,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.ja.resx": {
+      "data": 153,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.ko.resx": {
+      "data": 154,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.nl.resx": {
+      "data": 153,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.pl.resx": {
+      "data": 152,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.pt-BR.resx": {
+      "data": 153,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.pt.resx": {
+      "data": 129,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.resx": {
+      "data": 155,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.ru.resx": {
+      "data": 152,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.sl.resx": {
+      "data": 150,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.sv.resx": {
+      "data": 153,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.tr.resx": {
+      "data": 153,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.uk.resx": {
+      "data": 152,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.vi.resx": {
+      "data": 154,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.zh-Hans.resx": {
+      "data": 155,
+      "duplicate_names": 0,
+      "file_refs": 0
+    },
+    "third_party/bcu/source/UninstallTools/Properties/Localisation.zh-Hant.resx": {
+      "data": 154,
+      "duplicate_names": 0,
+      "file_refs": 0
+    }
+  },
+  "bcu": {
+    "present": 1792,
+    "by_scope": {
+      "BCU 产品源码": 197,
+      "BCU 仅 None": 16,
+      "BCU 未纳入": 1498,
+      "资源与清单输入": 72,
+      "随包声明来源": 1,
+      "随包材料": 1,
+      "项目与构建配置": 7
+    },
+    "cs_present": 567,
+    "cs_not_compiled": 370,
+    "inactive_projects": [
+      "third_party/bcu/source/BCU-console/BCU-console.csproj",
+      "third_party/bcu/source/BCU-launcher/BCU-launcher.vcxproj",
+      "third_party/bcu/source/BulkCrapUninstaller/BulkCrapUninstaller.csproj",
+      "third_party/bcu/source/BulkCrapUninstallerTests/BulkCrapUninstallerTests.csproj",
+      "third_party/bcu/source/NBug_custom/NBug.csproj",
+      "third_party/bcu/source/NetSettingBinder/NetSettingBinder.csproj",
+      "third_party/bcu/source/ObjectListView/ObjectListView.csproj",
+      "third_party/bcu/source/PortableSettingsProvider/PortableSettingsProvider.csproj",
+      "third_party/bcu/source/ScriptHelper/ScriptHelper.csproj",
+      "third_party/bcu/source/SimpleTreeMap/SimpleTreeMap.csproj",
+      "third_party/bcu/source/SimpleTreeMapTests/SimpleTreeMapTestApp.csproj",
+      "third_party/bcu/source/UninstallerAutomatizer/UninstallerAutomatizer.csproj",
+      "third_party/bcu/source/UniversalUninstaller/UniversalUninstaller.csproj",
+      "third_party/bcu/source/WinUpdateHelper/WinUpdateHelper.csproj"
+    ]
+  },
+  "discovery": {
+    "host_flags": {
+      "ScanRegistry": "true",
+      "ScanStoreApps": "true",
+      "ScanSteam": "true",
+      "ScanScoop": "true",
+      "ScanChocolatey": "true",
+      "ScanOculus": "true",
+      "ScanPreDefined": "false",
+      "ScanWinFeatures": "false",
+      "ScanWinUpdates": "false",
+      "ScanDrives": "scanDrives",
+      "FastStartupMode": "true"
+    },
+    "factories": {
+      "ChocolateyFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/ChocolateyFactory.cs",
+        "dispatch": "反射",
+        "gate": "ScanChocolatey",
+        "state": "启用"
+      },
+      "DirectoryFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/DirectoryFactory.cs",
+        "dispatch": "直接调用",
+        "gate": "ScanDrives",
+        "state": "按需，默认关闭"
+      },
+      "OculusFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/OculusFactory.cs",
+        "dispatch": "反射",
+        "gate": "ScanOculus",
+        "state": "启用"
+      },
+      "PredefinedFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/PredefinedFactory.cs",
+        "dispatch": "反射",
+        "gate": "ScanPreDefined",
+        "state": "禁用"
+      },
+      "RegistryFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/RegistryFactory.cs",
+        "dispatch": "直接调用",
+        "gate": "ScanRegistry",
+        "state": "启用"
+      },
+      "ScoopFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/ScoopFactory.cs",
+        "dispatch": "反射",
+        "gate": "ScanScoop",
+        "state": "启用"
+      },
+      "ScriptFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/ScriptFactory.cs",
+        "dispatch": "反射",
+        "gate": "ScanPreDefined",
+        "state": "禁用"
+      },
+      "SteamFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/SteamFactory.cs",
+        "dispatch": "反射",
+        "gate": "ScanSteam",
+        "state": "启用"
+      },
+      "StoreAppFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/StoreAppFactory.cs",
+        "dispatch": "反射",
+        "gate": "ScanStoreApps",
+        "state": "启用"
+      },
+      "WindowsFeatureFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/WindowsFeatureFactory.cs",
+        "dispatch": "反射",
+        "gate": "ScanWinFeatures",
+        "state": "禁用"
+      },
+      "WindowsUpdateFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/WindowsUpdateFactory.cs",
+        "dispatch": "反射",
+        "gate": "ScanWinUpdates",
+        "state": "禁用"
+      }
+    },
+    "factory_states": {
+      "启用": 6,
+      "按需，默认关闭": 1,
+      "禁用": 4
+    },
+    "startup_factories": {
+      "StartupEntryFactory": "GetStartupItems",
+      "TaskEntryFactory": "GetTaskStartupEntries",
+      "BrowserEntryFactory": "GetBrowserHelpers",
+      "ServiceEntryFactory": "GetServiceEntries"
+    },
+    "finders": {
+      "CommonDriveJunkScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Drive/CommonDriveJunkScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "InstallLocationScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Drive/InstallLocationScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "PrefetchScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Drive/PrefetchScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "SpecificUninstallerKindScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Drive/SpecificUninstallerKindScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "UninstallerLocationScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Drive/UninstallerLocationScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "WerScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Drive/WerScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "ShortcutJunk": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Misc/ShortcutJunk.cs",
+        "rule": "全部安装路径受保护且无 Steam 目标时跳过"
+      },
+      "StartupJunk": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Misc/StartupJunk.cs",
+        "rule": "普通扫描候选"
+      },
+      "AppCompatFlagScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/AppCompatFlagScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "AudioPolicyConfigScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/AudioPolicyConfigScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "ComScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/ComScanner.cs",
+        "rule": "全部安装路径受保护时跳过"
+      },
+      "DebugTracingScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/DebugTracingScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "EventLogScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/EventLogScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "FirewallRuleScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/FirewallRuleScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "HeapLeakDetectionScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/HeapLeakDetectionScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "InstallerFoldersScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/InstallerFoldersScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "RegisteredApplicationsFinder": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/RegisteredApplicationsFinder.cs",
+        "rule": "普通扫描候选"
+      },
+      "SoftwareRegKeyScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/SoftwareRegKeyScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "TracingScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/TracingScanner.cs",
+        "rule": "普通扫描候选"
+      },
+      "UninstallerKeySearcher": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/UninstallerKeySearcher.cs",
+        "rule": "普通扫描候选"
+      },
+      "UserAssistScanner": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/Finders/Registry/UserAssistScanner.cs",
+        "rule": "普通扫描候选"
+      }
+    },
+    "other_junk_creators": {
+      "SteamFactory": {
+        "path": "third_party/bcu/source/UninstallTools/Factory/SteamFactory.cs",
+        "rule": "限 IsSteamGame 验证的 Steam 目标"
+      },
+      "ProgramFilesOrphans": {
+        "path": "third_party/bcu/source/UninstallTools/Junk/ProgramFilesOrphans.cs",
+        "rule": "普通扫描排除，独立 FindProgramFilesJunk 入口"
+      }
+    },
+    "info_adders": {
+      "AppExecutablesSearcher": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/AppExecutablesSearcher.cs",
+      "BasicIconGetter": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/BasicIconGetter.cs",
+      "ExecutableAttributeExtractor": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/ExecutableAttributeExtractor.cs",
+      "FastSizeGenerator": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/FastSizeGenerator.cs",
+      "FileIconGetter": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/FileIconGetter.cs",
+      "GenerateSteamHelperStrings": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/GenerateSteamHelperStrings.cs",
+      "InnoSetupQuietUninstallStringGenerator": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/InnoSetupQuietUninstallStringGenerator.cs",
+      "InstallDateAdder": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/InstallDateAdder.cs",
+      "InstallLocationGenerator": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/InstallLocationGenerator.cs",
+      "Is64BitGetter": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/Is64BitGetter.cs",
+      "KnownNameIconGetter": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/KnownNameIconGetter.cs",
+      "MsiInfoAdder": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/MsiInfoAdder.cs",
+      "MsiUninstallStringGenerator": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/MsiUninstallStringGenerator.cs",
+      "NsisQuietUninstallStringGenerator": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/NsisQuietUninstallStringGenerator.cs",
+      "PredefinedAppQuietUninstallStringGenerator": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/PredefinedAppQuietUninstallStringGenerator.cs",
+      "QuietUninstallStringCopier": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/QuietUninstallStringCopier.cs",
+      "SimpleDeleteUninstallStringGenerator": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/SimpleDeleteUninstallStringGenerator.cs",
+      "UninstallerSearcher": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/UninstallerSearcher.cs",
+      "UninstallerTypeAdder": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/UninstallerTypeAdder.cs",
+      "VersionCleaner": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/VersionCleaner.cs",
+      "WebBrowserMarker": "third_party/bcu/source/UninstallTools/Factory/InfoAdders/WebBrowserMarker.cs"
+    },
+    "deferred_icons": [
+      "BasicIconGetter",
+      "FileIconGetter",
+      "KnownNameIconGetter"
+    ],
+    "dispatch_sources": [
+      "src/OpenUninstall.Core/BcuEngineService.cs",
+      "third_party/bcu/source/UninstallTools/Factory/ApplicationUninstallerFactory.cs",
+      "third_party/bcu/source/UninstallTools/Startup/StartupManager.cs",
+      "third_party/bcu/source/UninstallTools/Junk/JunkManager.cs",
+      "third_party/bcu/source/UninstallTools/Factory/InfoAdders/InfoAdderManager.cs"
+    ]
+  },
+  "web": {
+    "web/src/App.tsx": {
+      "imported_by": [
+        "web/src/main.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/components/AppIcon.tsx": {
+      "imported_by": [
+        "web/src/components/AppsView.tsx",
+        "web/src/components/DetailStage.tsx",
+        "web/src/components/UninstallModal.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/components/AppsView.tsx": {
+      "imported_by": [
+        "web/src/App.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/components/DetailStage.tsx": {
+      "imported_by": [
+        "web/src/App.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/components/Dialog.tsx": {
+      "imported_by": [
+        "web/src/components/RecoveryView.tsx",
+        "web/src/components/UninstallModal.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/components/JunkView.tsx": {
+      "imported_by": [
+        "web/src/App.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/components/RecoveryView.tsx": {
+      "imported_by": [
+        "web/src/App.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/components/SettingsView.tsx": {
+      "imported_by": [
+        "web/src/App.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/components/TopBar.tsx": {
+      "imported_by": [
+        "web/src/App.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/components/UninstallModal.tsx": {
+      "imported_by": [
+        "web/src/App.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/components/useReviewPage.tsx": {
+      "imported_by": [
+        "web/src/components/DetailStage.tsx",
+        "web/src/components/UninstallModal.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/index.css": {
+      "imported_by": [
+        "web/src/main.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/lib/bridge.ts": {
+      "imported_by": [
+        "web/src/App.tsx",
+        "web/src/components/DetailStage.tsx",
+        "web/src/components/JunkView.tsx",
+        "web/src/components/RecoveryView.tsx",
+        "web/src/components/SettingsView.tsx",
+        "web/src/components/TopBar.tsx",
+        "web/src/components/UninstallModal.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/lib/safetyLogic.ts": {
+      "imported_by": [
+        "web/src/App.tsx",
+        "web/src/components/AppsView.tsx",
+        "web/src/components/DetailStage.tsx",
+        "web/src/components/UninstallModal.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/lib/themes.ts": {
+      "imported_by": [
+        "web/src/App.tsx",
+        "web/src/components/AppsView.tsx",
+        "web/src/components/DetailStage.tsx",
+        "web/src/components/JunkView.tsx",
+        "web/src/components/RecoveryView.tsx",
+        "web/src/components/SettingsView.tsx",
+        "web/src/components/TopBar.tsx",
+        "web/src/components/UninstallModal.tsx"
+      ],
+      "types_only": false
+    },
+    "web/src/main.tsx": {
+      "imported_by": [
+        "web/index.html"
+      ],
+      "types_only": false
+    },
+    "web/src/types.ts": {
+      "imported_by": [
+        "web/src/App.tsx",
+        "web/src/components/AppsView.tsx",
+        "web/src/components/DetailStage.tsx",
+        "web/src/components/JunkView.tsx",
+        "web/src/components/RecoveryView.tsx",
+        "web/src/components/SettingsView.tsx",
+        "web/src/components/TopBar.tsx",
+        "web/src/components/UninstallModal.tsx",
+        "web/src/lib/bridge.ts",
+        "web/src/lib/safetyLogic.ts",
+        "web/src/lib/themes.ts"
+      ],
+      "types_only": true
+    }
+  },
+  "follow_up": {
+    "inputs_without_file_table": [],
+    "production_without_file_table": [],
+    "production_without_name_or_table": [],
+    "tests_without_name_or_table": [],
+    "web_or_tools_without_name_or_table": [],
+    "resources_without_file_table": [],
+    "unmatched_web_source": [],
+    "inactive_bcu_binaries": [
+      "third_party/bcu/source/NBug_custom/NBug.Configurator/NBug.Configurator.exe",
+      "third_party/bcu/source/NBug_custom/NBug.Configurator/NBug.Examples.WinForms.exe",
+      "third_party/bcu/source/NBug_custom/NBug.Configurator/NBug.dll",
+      "third_party/bcu/source/es.exe"
+    ]
+  },
+  "method": "docs/audit/inventory-method.md",
+  "scope": "程序化静态盘点。专题指针仅定位历史记录，不证明最终版本逐行审阅或运行通过。"
+}

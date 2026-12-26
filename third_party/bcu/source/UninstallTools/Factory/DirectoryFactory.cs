@@ -1,6 +1,8 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): skip linked scan roots and match exclusion paths at directory boundaries.
+    Modified by OpenUninstall (2026): surface failed program-root enumeration while retaining other roots.
 */
 
 using System;
@@ -33,15 +35,23 @@ namespace UninstallTools.Factory
             var pfDirs = UninstallToolsGlobalConfig.GetProgramFilesDirectories(true);
             var dirsToSkip = GetDirectoriesToSkip(existingUninstallers, pfDirs).ToList();
 
-            var itemsToScan = GetDirectoriesToScan(existingUninstallers, pfDirs, dirsToSkip).ToList();
-            return FactoryThreadedHelpers.DriveApplicationScan(progressCallback, dirsToSkip, itemsToScan);
+            // GetProgramFilesDirectories filters out inaccessible or missing roots, including explicit ones.
+            var results = new InventoryResult
+            {
+                IsIncomplete = pfDirs.Count == 0 || UninstallToolsGlobalConfig.GetAllProgramFiles()
+                    .Any(root => !string.IsNullOrWhiteSpace(root) && !pfDirs.Any(dir => PathTools.PathsEqual(dir.FullName, root)))
+            };
+            var itemsToScan = GetDirectoriesToScan(existingUninstallers, pfDirs, dirsToSkip,
+                () => results.IsIncomplete = true).ToList();
+            results.AddRange(FactoryThreadedHelpers.DriveApplicationScan(progressCallback, dirsToSkip, itemsToScan));
+            return results;
         }
 
         /// <summary>
         /// Get directories to scan for applications
         /// </summary>
         private static IEnumerable<DirectoryInfo> GetDirectoriesToScan(IEnumerable<ApplicationUninstallerEntry> existingUninstallers,
-            IEnumerable<DirectoryInfo> pfDirs, IEnumerable<string> dirsToSkip)
+            IEnumerable<DirectoryInfo> pfDirs, IEnumerable<string> dirsToSkip, Action onIncomplete)
         {
             var pfDirectories = pfDirs.ToList();
 
@@ -78,6 +88,7 @@ namespace UninstallTools.Factory
                             }
                             catch (SystemException ex)
                             {
+                                onIncomplete();
                                 Trace.WriteLine(ex);
                             }
                             break;
@@ -104,23 +115,27 @@ namespace UninstallTools.Factory
             var directoriesToSkip = dirsToSkip.ToList();
 
             // Get sub directories which could contain user programs
-            var directoriesToCheck = pfDirectories.SelectMany(x =>
-            {
-                try
-                {
-                    return x.GetDirectories();
-                }
-                catch (SystemException ex)
-                {
-                    Trace.WriteLine($"Could not access a program files directory: {x?.Name} | Reason:{ex.Message}");
-                }
-                return Enumerable.Empty<DirectoryInfo>();
-            });
+            var directoriesToCheck = pfDirectories.SelectMany(root => EnumerateProgramRoot(root, onIncomplete));
 
             // Get directories that can be relatively safely checked
             return directoriesToCheck.Where(check => !directoriesToSkip.Any(skip =>
-                check.FullName.StartsWith(skip, StringComparison.InvariantCultureIgnoreCase)))
+                check.FullName.Equals(skip, StringComparison.OrdinalIgnoreCase) || ApplicationEntryTools.InDirectory(check.FullName, skip)))
                 .Distinct((pair, otherPair) => PathTools.PathsEqual(pair.FullName, otherPair.FullName));
+        }
+
+        private static IEnumerable<DirectoryInfo> EnumerateProgramRoot(DirectoryInfo root, Action onIncomplete)
+        {
+            try
+            {
+                if (FactoryTools.IsLocalWithoutLinks(root.FullName))
+                    return root.GetDirectories();
+            }
+            catch (SystemException ex)
+            {
+                Trace.WriteLine($"Could not access a program files directory: {root.Name} | Reason:{ex.Message}");
+            }
+            onIncomplete();
+            return Array.Empty<DirectoryInfo>();
         }
 
         /// <summary>
@@ -194,7 +209,7 @@ namespace UninstallTools.Factory
             DirectoryInfo directory, int level, ICollection<string> dirsToSkip)
         {
             // Level 0 is for the pf folder itself. First subfolder is level 1.
-            if (level > 2 || dirsToSkip.Any(x => directory.FullName.Contains(x, StringComparison.InvariantCultureIgnoreCase)))
+            if (level > 2 || !FactoryTools.IsLocalWithoutLinks(directory.FullName) || dirsToSkip.Any(x => directory.FullName.Equals(x, StringComparison.OrdinalIgnoreCase) || ApplicationEntryTools.InDirectory(directory.FullName, x)))
                 return;
 
             // Get contents of this installDir

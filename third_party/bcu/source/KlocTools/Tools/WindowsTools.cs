@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): exclude window flashing from headless builds.
 */
 
 using System;
@@ -13,7 +14,9 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
+#if !OPENUNINSTALL_HEADLESS
 using System.Windows.Forms;
+#endif
 using Klocman.Extensions;
 using Klocman.Native;
 using Microsoft.Win32;
@@ -498,6 +501,7 @@ namespace Klocman.Tools
             return sb.ToString();
         }
 
+#if !OPENUNINSTALL_HEADLESS
         /// <summary>
         /// Flash a window to indicate a need of attention
         /// </summary>
@@ -523,9 +527,11 @@ namespace Klocman.Tools
 
             return NativeMethods.FlashWindowEx(ref fInfo);
         }
+#endif
 
         private static class NativeMethods
         {
+#if !OPENUNINSTALL_HEADLESS
             [DllImport("user32.dll")]
             [return: MarshalAs(UnmanagedType.Bool)]
             internal static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
@@ -585,6 +591,7 @@ namespace Klocman.Tools
             /// Flash continuously until the window comes to the foreground.
             /// </summary>
             internal const uint FLASHW_TIMERNOFG = 12;
+#endif
 
             internal const uint STGM_READ = 0;
             internal const int MAX_PATH = 260;

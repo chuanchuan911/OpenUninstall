@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): restrict capabilities to validated registry paths and never suggest entire owners.
 */
 
 using System;
@@ -24,7 +25,7 @@ namespace UninstallTools.Junk.Finders.Registry
                 RootKeyName = rootKeyName;
                 TargetSubKeyPath = targetSubKeyPath;
 
-                AppName = AppKey = null;
+                AppName = null;
 
                 if (valueName.Length == 36 && valueName.StartsWith("App", StringComparison.Ordinal))
                 {
@@ -34,7 +35,6 @@ namespace UninstallTools.Junk.Finders.Registry
                         if (pathParts[i] == "Packages")
                         {
                             AppName = pathParts[i + 1];
-                            AppKey = string.Join("\\", pathParts, 0, i + 2);
                             break;
                         }
                     }
@@ -47,7 +47,6 @@ namespace UninstallTools.Junk.Finders.Registry
             public string TargetFullPath => Path.Combine(RootKeyName, TargetSubKeyPath);
             public string RegAppFullPath => Path.Combine(RootKeyName, RegAppsSubKeyPath);
             public string AppName { get; }
-            public string AppKey { get; }
         }
 
         private const string RegAppsSubKeyPath = @"Software\RegisteredApplications";
@@ -64,17 +63,17 @@ namespace UninstallTools.Junk.Finders.Registry
             {
                 using (var rootKey = RegistryTools.OpenRegistryKey(targetRootName))
                 {
-                    using (var regAppsKey = rootKey.OpenSubKey(RegAppsSubKeyPath))
+                    using (var regAppsKey = rootKey?.OpenSubKey(RegAppsSubKeyPath))
                     {
                         if (regAppsKey == null) continue;
 
                         var names = regAppsKey.GetValueNames();
 
                         var results = names.Attempt(n => new { name = n, value = regAppsKey.GetStringSafe(n) })
-                                .Where(x => !string.IsNullOrEmpty(x.value))
+                                .Where(x => x.name.Length > 0 && IsCapabilitiesPath(x.value))
                                 .ToList();
 
-                        _regAppsValueCache.AddRange(results.Select(x => new RegAppEntry(x.name, targetRootName, x.value.Trim('\\', ' ', '"', '\''))));
+                        _regAppsValueCache.AddRange(results.Select(x => new RegAppEntry(x.name, targetRootName, x.value)));
                     }
                 }
             }
@@ -86,7 +85,7 @@ namespace UninstallTools.Junk.Finders.Registry
         {
             var isStoreApp = target.UninstallerKind == UninstallerType.StoreApp;
             if (isStoreApp && string.IsNullOrEmpty(target.RatingId))
-                throw new ArgumentException("StoreApp entry has no ID");
+                yield break;
 
             if (isStoreApp)
             {
@@ -100,13 +99,8 @@ namespace UninstallTools.Junk.Finders.Registry
                         // Handle the value under RegisteredApps itself
                         var regAppResult = new RegistryValueJunk(regAppEntry.RegAppFullPath, regAppEntry.ValueName, target, this);
                         regAppResult.Confidence.Add(ConfidenceRecords.ExplicitConnection);
+                        regAppResult.Confidence.Add(ConfidenceRecords.IsStoreApp);
                         yield return regAppResult;
-
-                        // Handle the key pointed at by the value
-                        var appEntryKey = new RegistryKeyJunk(regAppEntry.AppKey, target, this);
-                        appEntryKey.Confidence.Add(ConfidenceRecords.ExplicitConnection);
-                        appEntryKey.Confidence.Add(ConfidenceRecords.IsStoreApp);
-                        yield return appEntryKey;
                     }
                 }
             }
@@ -119,36 +113,33 @@ namespace UninstallTools.Junk.Finders.Registry
 
                     var generatedConfidence = ConfidenceGenerators.GenerateConfidence(regAppEntry.ValueName, target).ToList();
 
-                    if (generatedConfidence.Count > 0)
+                    if (generatedConfidence.Count > 0 && !ConfidenceGenerators.HasOtherOwner(target, AllUninstallers, regAppEntry.ValueName))
                     {
                         // Handle the value under RegisteredApps itself
                         var regAppResult = new RegistryValueJunk(regAppEntry.RegAppFullPath, regAppEntry.ValueName, target, this);
                         regAppResult.Confidence.AddRange(generatedConfidence);
                         yield return regAppResult;
 
-                        // Handle the key pointed at by the value
-                        const string capabilitiesSubkeyName = "\\Capabilities";
-                        if (regAppEntry.TargetSubKeyPath.EndsWith(capabilitiesSubkeyName, StringComparison.Ordinal))
+                        var owner = Path.GetFileName(Path.GetDirectoryName(regAppEntry.TargetSubKeyPath));
+                        if (ConfidenceGenerators.MatchStringToProductName(target, owner) == 0 &&
+                            _regAppsValueCache.Count(other => string.Equals(other.TargetFullPath, regAppEntry.TargetFullPath,
+                                StringComparison.OrdinalIgnoreCase)) == 1)
                         {
-                            var capabilitiesKeyResult = new RegistryKeyJunk(regAppEntry.TargetFullPath, target, this);
-                            capabilitiesKeyResult.Confidence.AddRange(generatedConfidence);
-                            yield return capabilitiesKeyResult;
-
-                            var ownerKey = regAppEntry.TargetFullPath.Substring(0,
-                                regAppEntry.TargetFullPath.Length - capabilitiesSubkeyName.Length);
-
-                            var subConfidence = ConfidenceGenerators.GenerateConfidence(Path.GetFileName(ownerKey),
-                                target).ToList();
-                            if (subConfidence.Count > 0)
-                            {
-                                var subResult = new RegistryKeyJunk(ownerKey, target, this);
-                                subResult.Confidence.AddRange(subConfidence);
-                                yield return subResult;
-                            }
+                            var capabilities = new RegistryKeyJunk(regAppEntry.TargetFullPath, target, this);
+                            capabilities.Confidence.AddRange(generatedConfidence);
+                            yield return capabilities;
                         }
                     }
                 }
             }
+        }
+
+        private static bool IsCapabilitiesPath(string path)
+        {
+            return path != null && path.StartsWith(@"Software\", StringComparison.OrdinalIgnoreCase) &&
+                   path.EndsWith(@"\Capabilities", StringComparison.OrdinalIgnoreCase) &&
+                   !path.Contains('/') && !path.Contains(':') && !path.Contains('\0') &&
+                   path.Split('\\').All(part => part.Length > 0 && part == part.Trim() && part != "." && part != "..");
         }
 
         public override string CategoryName => "Registered app capabilities";

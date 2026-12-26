@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.18362.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <Platforms>x64;AnyCPU</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <ProjectReference Include="..\OpenUninstall.Core\OpenUninstall.Core.csproj" />
+    <!-- 直接编译宿主策略源文件，测试进程不启动 WPF、WebView2、扫描器或提权程序。 -->
+    <Compile Include="..\OpenUninstall.Host\HostLifetime.cs" Link="HostLifetime.cs" />
+    <Compile Include="..\OpenUninstall.Host\StartupOptions.cs" Link="StartupOptions.cs" />
+    <Compile Include="..\OpenUninstall.Host\HostPolicy.cs" Link="HostPolicy.cs" />
+  </ItemGroup>
+</Project>

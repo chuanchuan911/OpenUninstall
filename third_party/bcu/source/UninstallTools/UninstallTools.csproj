@@ -1,13 +1,16 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
+	<!-- Modified by OpenUninstall (2026), Apache-2.0. Exclude the legacy editors and startup window, and pin WMI support. -->
 	<PropertyGroup>
 		<OutputType>Library</OutputType>
+		<UseWindowsForms>false</UseWindowsForms>
 
 		<AssemblyTitle>Core application discovery and uninstallation code</AssemblyTitle>
 	</PropertyGroup>
 
 	<ItemGroup>
 		<ProjectReference Include="..\KlocTools\KlocTools.csproj" />
-		<ProjectReference Include="..\ObjectListView\ObjectListView.csproj" />
+		<Compile Remove="Controls\**\*.cs;Dialogs\**\*.cs;Properties\Resources.Designer.cs" />
+		<EmbeddedResource Remove="Controls\**\*.resx;Dialogs\**\*.resx;Properties\Resources.resx" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -16,7 +19,7 @@
 
 	<ItemGroup>
 		<PackageReference Include="Microsoft.VisualBasic" Version="10.3.0" />
-		<PackageReference Include="System.Management" Version="[8.*,9)" />
+		<PackageReference Include="System.Management" Version="[8.0.0]" />
 		<PackageReference Include="TaskScheduler" Version="2.12.2" />
 	</ItemGroup>
 	
@@ -28,21 +31,12 @@
 	    <AutoGen>True</AutoGen>
 	    <DependentUpon>Localisation.resx</DependentUpon>
 	  </Compile>
-	  <Compile Update="Properties\Resources.Designer.cs">
-	    <DesignTime>True</DesignTime>
-	    <AutoGen>True</AutoGen>
-	    <DependentUpon>Resources.resx</DependentUpon>
-	  </Compile>
 	</ItemGroup>
 	
 	<ItemGroup>
 	  <EmbeddedResource Update="Properties\Localisation.resx">
 	    <Generator>ResXFileCodeGenerator</Generator>
 	    <LastGenOutput>Localisation.Designer.cs</LastGenOutput>
-	  </EmbeddedResource>
-	  <EmbeddedResource Update="Properties\Resources.resx">
-	    <Generator>ResXFileCodeGenerator</Generator>
-	    <LastGenOutput>Resources.Designer.cs</LastGenOutput>
 	  </EmbeddedResource>
 	</ItemGroup>
 </Project>

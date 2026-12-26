@@ -8,20 +8,22 @@ namespace OpenUninstall.Core;
 /// <summary>
 /// 基于 Win32 Job Object 与 Toolhelp 进程树快照的卸载进程启动与等待器：
 /// 1) 解决 NSIS (Au_.exe) / Inno Setup (_isetup) 等自复制卸载器父进程提前退出导致的竞态问题
-/// 2) 使用 CreateToolhelp32Snapshot 跨提权边界查询子进程（非提权态也能感知提权子进程，绝不因 Access Denied 误判提前退出）
+/// 2) 使用 CreateToolhelp32Snapshot 跨提权边界查询子进程。无法确认已结束时返回未完成。
 /// 3) 自动忽略卸载器弹出的浏览器反馈页（Chrome/Edge/Firefox 等），避免卡死 30 分钟；超时严格返回 TimedOut=true
 /// 4) 支持 CancellationToken（用户随时可跳过等待，绝不强杀卸载进程）
-/// 5) 遇到 ERROR_ELEVATION_REQUIRED (740) 回退 UAC 提权执行后，继续通过 Toolhelp 追踪其全部后代进程树
+/// 5) 遇到 ERROR_ELEVATION_REQUIRED (740) 回退 UAC 提权执行后，通过 Toolhelp 追踪可观测的后代进程
 /// </summary>
 public static class JobProcessRunner
 {
     private const uint CREATE_SUSPENDED = 0x00000004;
+    private const uint CREATE_NEW_PROCESS_GROUP = 0x00000200;
     private const uint WAIT_OBJECT_0 = 0x00000000;
     private const uint WAIT_TIMEOUT = 0x00000102;
     private const uint TH32CS_SNAPPROCESS = 0x00000002;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private const int ERROR_ELEVATION_REQUIRED = 740;
     private const int ERROR_CANCELLED = 1223;
+    private const int ERROR_NO_MORE_FILES = 18;
     private const int ERROR_MORE_DATA = 234;
     private const int JobObjectBasicAccountingInformation = 1;
     private const int JobObjectBasicProcessIdList = 3;
@@ -170,15 +172,14 @@ public static class JobProcessRunner
         {
             var map = new Dictionary<int, (int ParentPid, string ExeName)>(256);
             var pe = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
-            if (Process32FirstW(snap, ref pe))
+            if (!Process32FirstW(snap, ref pe))
+                return null;
+            do
             {
-                do
-                {
-                    map[(int)pe.th32ProcessID] = ((int)pe.th32ParentProcessID, pe.szExeFile ?? "");
-                }
-                while (Process32NextW(snap, ref pe));
+                map[(int)pe.th32ProcessID] = ((int)pe.th32ParentProcessID, pe.szExeFile ?? "");
             }
-            return map;
+            while (Process32NextW(snap, ref pe));
+            return Marshal.GetLastWin32Error() == ERROR_NO_MORE_FILES ? map : null;
         }
         finally
         {
@@ -194,10 +195,10 @@ public static class JobProcessRunner
         return IgnoredTrailingProcesses.Contains(baseName);
     }
 
-    private static bool HasNonBrowserActiveJobProcess(IntPtr hJob)
+    private static bool? HasNonBrowserActiveJobProcess(IntPtr hJob)
     {
         var capacity = 128;
-        while (capacity <= 2048)
+        while (true)
         {
             var bufSize = 8 + capacity * IntPtr.Size;
             var buf = Marshal.AllocHGlobal(bufSize);
@@ -213,50 +214,21 @@ public static class JobProcessRunner
                     }
                     // 回退至基本计数
                     return QueryInformationJobObject(hJob, JobObjectBasicAccountingInformation,
-                        out var acct, Marshal.SizeOf<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(), out _) && acct.ActiveProcesses > 0;
+                        out var acct, Marshal.SizeOf<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>(), out _) ? acct.ActiveProcesses > 0 : null;
                 }
 
                 var count = Marshal.ReadInt32(buf, 4);
+                if (Marshal.ReadInt32(buf) > count || count > capacity) return true;
                 if (count <= 0) return false;
 
                 var snap = SnapshotProcesses();
-                var pidOffset = 8;
-                var limit = Math.Min(count, capacity);
-                for (var i = 0; i < limit; i++)
+                if (snap == null) return true; // 已知 Job 非空，无法证明只剩浏览器。
+                for (var i = 0; i < count; i++)
                 {
-                    var pid = (int)Marshal.ReadIntPtr(buf, pidOffset + i * IntPtr.Size).ToInt64();
-                    if (pid <= 0) continue;
-
-                    if (snap != null)
-                    {
-                        if (!snap.TryGetValue(pid, out var info))
-                            continue; // 已退出
-                        if (!IsIgnoredExe(info.ExeName))
-                            return true;
-                        continue;
-                    }
-
-                    // Toolhelp 失败时的保守回退
-                    try
-                    {
-                        using var p = Process.GetProcessById(pid);
-                        if (p.HasExited) continue;
-                        if (!IgnoredTrailingProcesses.Contains(p.ProcessName))
-                            return true;
-                    }
-                    catch (ArgumentException)
-                    {
-                        // PID 已不存在
-                    }
-                    catch (Win32Exception)
-                    {
-                        // 提权/受保护子进程拒绝访问：明确仍在运行，保守视为活动进程！
+                    var pid = (int)Marshal.ReadIntPtr(buf, 8 + i * IntPtr.Size).ToInt64();
+                    // 两次快照间进程退出后必须重查 Job，避免漏掉刚派生的子进程。
+                    if (!snap.TryGetValue(pid, out var info) || !IsIgnoredExe(info.ExeName))
                         return true;
-                    }
-                    catch
-                    {
-                        return true;
-                    }
                 }
                 return false;
             }
@@ -265,8 +237,6 @@ public static class JobProcessRunner
                 Marshal.FreeHGlobal(buf);
             }
         }
-
-        return false;
     }
 
     private static long TryGetProcessCreationFileTime(int pid)
@@ -289,12 +259,12 @@ public static class JobProcessRunner
         Dictionary<int, (int ParentPid, string ExeName)> snap,
         Dictionary<int, (long CreationFt, string ExeName)> tracked,
         int rootPid,
-        bool rootAlive,
         bool allowRootAsParent,
         long launchFloorFt)
     {
         // 1. 清除已退出或 PID 已被新进程复用的过期追踪项（防 Windows PID 复用导致死等无关进程 30 分钟）
         var stale = new List<int>();
+        var justExited = new List<int>();
         foreach (var kv in tracked)
         {
             var pid = kv.Key;
@@ -303,7 +273,7 @@ public static class JobProcessRunner
 
             if (!snap.TryGetValue(pid, out var curInfo))
             {
-                stale.Add(pid);
+                justExited.Add(pid);
                 continue;
             }
 
@@ -324,7 +294,7 @@ public static class JobProcessRunner
         foreach (var pid in stale)
             tracked.Remove(pid);
 
-        if (!rootAlive && !allowRootAsParent)
+        if (!allowRootAsParent)
             tracked.Remove(rootPid);
 
         // 2. 递归吸收当前活动被追踪进程的新派生子孙（验证创建时间不早于启动窗口）
@@ -349,26 +319,73 @@ public static class JobProcessRunner
             }
         }
         while (added);
+
+        // 两次快照间退出的已知子进程仍可能有刚派生的孙进程，吸收完毕再摘除。
+        foreach (var pid in justExited)
+            tracked.Remove(pid);
     }
 
-    private static bool HasActiveTrackedNonBrowserDescendant(
-        int rootPid,
-        Dictionary<int, (long CreationFt, string ExeName)> tracked,
-        bool allowRootAsParent,
-        long launchFloorFt)
+    private static RunResult? Interruption(Stopwatch clock, TimeSpan timeout, CancellationToken token, bool launched)
     {
-        var snap = SnapshotProcesses();
-        if (snap == null)
-            return false;
+        if (token.IsCancellationRequested)
+            return new RunResult(launched, false, false, -1, 0, Cancelled: true);
+        if (clock.Elapsed >= timeout)
+            return new RunResult(launched, false, true, -1, 0);
+        return null;
+    }
 
-        UpdateTrackedDescendants(snap, tracked, rootPid, rootAlive: false, allowRootAsParent, launchFloorFt);
-        foreach (var kv in tracked)
+    // 没有 Job（例如 UAC 或 AssignProcessToJobObject 失败）时，父进程存活期间也必须持续采集后代。
+    internal static RunResult WaitForTree(IntPtr process, int rootPid, IntPtr job, long launchFloorFt,
+        Stopwatch clock, TimeSpan timeout, CancellationToken token)
+    {
+        int Slice(int maxMs) => (int)Math.Clamp(Math.Ceiling((timeout - clock.Elapsed).TotalMilliseconds), 0, maxMs);
+        if (job == IntPtr.Zero && GetProcessTimes(process, out var creation, out _, out _, out _) && creation > 0)
+            launchFloorFt = creation;
+        var tracked = job == IntPtr.Zero
+            ? new Dictionary<int, (long CreationFt, string ExeName)> { [rootPid] = (launchFloorFt, "") }
+            : null;
+
+        bool exited = false;
+        bool firstSweep = true;
+        uint exitCode = 0;
+        while (true)
         {
-            if (kv.Key == rootPid) continue;
-            if (snap.TryGetValue(kv.Key, out var info) && !IsIgnoredExe(info.ExeName))
-                return true;
+            if (Interruption(clock, timeout, token, launched: true) is { } stopped)
+                return stopped;
+
+            bool? active = null;
+            if (tracked != null)
+            {
+                var snap = SnapshotProcesses();
+                if (snap == null)
+                    return new RunResult(true, false, false, -1, Marshal.GetLastWin32Error());
+
+                UpdateTrackedDescendants(snap, tracked, rootPid, !exited || firstSweep, launchFloorFt);
+                if (exited)
+                {
+                    firstSweep = false;
+                    active = tracked.Any(kv => kv.Key != rootPid && !IsIgnoredExe(kv.Value.ExeName));
+                }
+            }
+
+            if (!exited)
+            {
+                var rc = WaitForSingleObject(process, (uint)Slice(tracked == null ? 100 : 50));
+                if (rc == WAIT_TIMEOUT) continue;
+                if (rc != WAIT_OBJECT_0 || !GetExitCodeProcess(process, out exitCode))
+                    return new RunResult(true, false, false, -1, Marshal.GetLastWin32Error());
+                exited = true;
+                continue;
+            }
+
+            active ??= HasNonBrowserActiveJobProcess(job);
+            if (active == null)
+                return new RunResult(true, false, false, -1, Marshal.GetLastWin32Error());
+            if (!active.Value)
+                return Interruption(clock, timeout, token, launched: true)
+                    ?? new RunResult(true, true, false, unchecked((int)exitCode), 0);
+            token.WaitHandle.WaitOne(Slice(80));
         }
-        return false;
     }
 
     public static RunResult RunAndWaitTree(
@@ -376,100 +393,64 @@ public static class JobProcessRunner
         string arguments,
         TimeSpan timeout,
         bool allowElevation = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? expectedExecutable = null)
     {
-        if (cancellationToken.IsCancellationRequested)
-            return new RunResult(false, false, false, -1, 0, Cancelled: true);
+        var clock = Stopwatch.StartNew();
+        if (Interruption(clock, timeout, cancellationToken, launched: false) is { } stopped)
+            return stopped;
 
-        var exeExp = Environment.ExpandEnvironmentVariables((exe ?? "").Trim()).Trim('"').Trim();
-        if (string.IsNullOrWhiteSpace(exeExp) ||
-            exeExp.Contains('"') ||
-            exeExp.Contains('\0') ||
-            exeExp.Contains('\r') ||
-            exeExp.Contains('\n'))
-            return new RunResult(false, false, false, -1, 87); // ERROR_INVALID_PARAMETER
+        // 已确认的卸载计划包含解析后的绝对路径，不得在启动时再次展开其中的 %...%。
+        var exeExp = exe ?? "";
+        if (exeExp.IndexOfAny(['\0', '\r', '\n']) >= 0 || (arguments ?? "").IndexOfAny(['\0', '\r', '\n']) >= 0)
+            return new RunResult(false, false, false, -1, 87);
+        exeExp = exeExp.Trim();
+        if (exeExp.Length >= 2 && exeExp[0] == '"' && exeExp[^1] == '"')
+            exeExp = exeExp[1..^1];
+        if (string.IsNullOrWhiteSpace(exeExp) || exeExp.Contains('"'))
+            return new RunResult(false, false, false, -1, 87);
 
-        if (exeExp.Equals("msiexec", StringComparison.OrdinalIgnoreCase) ||
-            exeExp.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase))
+        if (!Path.IsPathFullyQualified(exeExp))
         {
-            var sysMsi = Path.Combine(Environment.SystemDirectory, "msiexec.exe");
-            if (File.Exists(sysMsi))
-                exeExp = sysMsi;
+            var name = exeExp.ToLowerInvariant();
+            if (name is "msiexec" or "msiexec.exe" or "cmd" or "cmd.exe")
+                exeExp = Path.Combine(Environment.SystemDirectory, Path.GetFileNameWithoutExtension(name) + ".exe");
+            else
+                return new RunResult(false, false, false, -1, 87);
         }
 
         var argsClean = (arguments ?? "").Trim();
-        var cmdLine = string.IsNullOrWhiteSpace(argsClean)
-            ? $"\"{exeExp}\""
-            : $"\"{exeExp}\" {argsClean}";
-
-        var appName = Path.IsPathRooted(exeExp) && File.Exists(exeExp) ? exeExp : null;
-
+        var cmdLine = string.IsNullOrEmpty(argsClean) ? $"\"{exeExp}\"" : $"\"{exeExp}\" {argsClean}";
         var workDir = Path.GetDirectoryName(exeExp);
         if (string.IsNullOrWhiteSpace(workDir) || !Directory.Exists(workDir))
             workDir = null;
 
-        var deadline = DateTime.UtcNow + timeout;
-
         var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>() };
+        using var image = expectedExecutable == null ? null : ExecutableObservation.Acquire(exeExp, expectedExecutable);
         var hJob = CreateJobObjectW(IntPtr.Zero, null);
         try
         {
-            // CreateProcessW 可能原地改写 lpCommandLine，必须传入可写 StringBuilder 缓冲而非不可变 string
+            // CreateProcessW 可能原地改写 lpCommandLine，需要可写缓冲。
             var cmdBuf = new StringBuilder(cmdLine, cmdLine.Length + 16);
-            if (CreateProcessW(appName, cmdBuf, IntPtr.Zero, IntPtr.Zero, false, CREATE_SUSPENDED,
+            if (Interruption(clock, timeout, cancellationToken, launched: false) is { } beforeStart)
+                return beforeStart;
+            var launchFloorFt = DateTime.UtcNow.ToFileTimeUtc();
+            // 独立控制台进程组，避免 oucli 收到 Ctrl+C 时系统同时终止正在工作的卸载器。
+            if (CreateProcessW(exeExp, cmdBuf, IntPtr.Zero, IntPtr.Zero, false, CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP,
                 IntPtr.Zero, workDir, ref si, out var pi))
             {
                 try
                 {
+                    image?.Dispose();
                     var attached = hJob != IntPtr.Zero && AssignProcessToJobObject(hJob, pi.hProcess);
-                    var resumeRc = ResumeThread(pi.hThread);
-                    if (resumeRc == unchecked((uint)-1))
+                    if (ResumeThread(pi.hThread) == uint.MaxValue)
                     {
                         var resumeErr = Marshal.GetLastWin32Error();
                         TerminateProcess(pi.hProcess, 1);
                         return new RunResult(false, false, false, -1, resumeErr);
                     }
-
-                    uint rc = WAIT_TIMEOUT;
-                    while (DateTime.UtcNow < deadline)
-                    {
-                        if (cancellationToken.IsCancellationRequested)
-                            return new RunResult(true, false, false, -1, 0, Cancelled: true);
-
-                        rc = WaitForSingleObject(pi.hProcess, 150);
-                        if (rc != WAIT_TIMEOUT)
-                            break;
-                    }
-
-                    if (rc == WAIT_OBJECT_0)
-                    {
-                        GetExitCodeProcess(pi.hProcess, out var code);
-                        if (attached)
-                        {
-                            // 仅等待真正的卸载子进程（如 NSIS Au_.exe / Inno _isetup），忽略浏览器卸载问卷页
-                            var childrenDone = false;
-                            while (DateTime.UtcNow < deadline)
-                            {
-                                if (cancellationToken.IsCancellationRequested)
-                                    return new RunResult(true, false, false, unchecked((int)code), 0, Cancelled: true);
-                                if (!HasNonBrowserActiveJobProcess(hJob))
-                                {
-                                    childrenDone = true;
-                                    break;
-                                }
-                                Thread.Sleep(80);
-                            }
-
-                            if (!childrenDone)
-                                return new RunResult(true, false, true, unchecked((int)code), 0);
-                        }
-                        return new RunResult(true, true, false, unchecked((int)code), 0);
-                    }
-
-                    if (rc == WAIT_TIMEOUT)
-                        return new RunResult(true, false, true, -1, 0);
-
-                    return new RunResult(true, false, false, -1, Marshal.GetLastWin32Error());
+                    return WaitForTree(pi.hProcess, pi.dwProcessId, attached ? hJob : IntPtr.Zero,
+                        launchFloorFt, clock, timeout, cancellationToken);
                 }
                 finally
                 {
@@ -479,79 +460,34 @@ public static class JobProcessRunner
             }
 
             var err = Marshal.GetLastWin32Error();
-            if (allowElevation && err == ERROR_ELEVATION_REQUIRED)
+            if (!allowElevation || err != ERROR_ELEVATION_REQUIRED)
+                return new RunResult(false, false, false, -1, err);
+            if (Interruption(clock, timeout, cancellationToken, launched: false) is { } beforeElevation)
+                return beforeElevation;
+
+            bool launched = false;
+            try
             {
-                try
+                using var proc = Process.Start(new ProcessStartInfo
                 {
-                    var launchFloorFt = DateTime.UtcNow.AddSeconds(-5).ToFileTimeUtc();
-                    using var proc = Process.Start(new ProcessStartInfo
-                    {
-                        FileName = exeExp,
-                        Arguments = argsClean,
-                        WorkingDirectory = workDir ?? "",
-                        UseShellExecute = true,
-                        Verb = "runas"
-                    });
-                    if (proc == null)
-                        return new RunResult(false, false, false, -1, err);
+                    FileName = exeExp,
+                    Arguments = argsClean,
+                    WorkingDirectory = workDir ?? "",
+                    UseShellExecute = true,
+                    Verb = "runas"
+                });
+                if (proc == null)
+                    return new RunResult(false, false, false, -1, err);
 
-                    var rootPid = proc.Id;
-                    var rootExe = Path.GetFileName(exeExp);
-                    var rootCreationFt = TryGetProcessCreationFileTime(rootPid);
-                    var tracked = new Dictionary<int, (long CreationFt, string ExeName)>
-                    {
-                        [rootPid] = (rootCreationFt, rootExe)
-                    };
-
-                    while (DateTime.UtcNow < deadline)
-                    {
-                        if (cancellationToken.IsCancellationRequested)
-                            return new RunResult(true, false, false, -1, 0, Cancelled: true);
-
-                        var snap = SnapshotProcesses();
-                        if (snap != null)
-                            UpdateTrackedDescendants(snap, tracked, rootPid, rootAlive: true, allowRootAsParent: true, launchFloorFt);
-
-                        if (proc.WaitForExit(50))
-                        {
-                            var exitCode = -1;
-                            try { exitCode = proc.ExitCode; } catch { }
-
-                            // 提权进程无法加入当前非提权 Job Object，因此通过 Toolhelp 继续追踪其 NSIS/Inno 子进程树直至全部退出
-                            // 仅在父进程刚退出后的首轮允许通过 rootPid 吸收临终派生子进程，随后立即摘除 rootPid 防 PID 复用挂死
-                            Thread.Sleep(250);
-                            var firstSweep = true;
-                            var childrenDone = false;
-                            while (DateTime.UtcNow < deadline)
-                            {
-                                if (cancellationToken.IsCancellationRequested)
-                                    return new RunResult(true, false, false, exitCode, 0, Cancelled: true);
-                                var hasActive = HasActiveTrackedNonBrowserDescendant(rootPid, tracked, allowRootAsParent: firstSweep, launchFloorFt);
-                                firstSweep = false;
-                                if (!hasActive)
-                                {
-                                    childrenDone = true;
-                                    break;
-                                }
-                                Thread.Sleep(100);
-                            }
-
-                            if (!childrenDone)
-                                return new RunResult(true, false, true, exitCode, 0);
-
-                            return new RunResult(true, true, false, exitCode, 0);
-                        }
-                    }
-
-                    return new RunResult(true, false, true, -1, 0);
-                }
-                catch (Win32Exception wex)
-                {
-                    return new RunResult(false, false, false, -1, wex.NativeErrorCode, Cancelled: wex.NativeErrorCode == ERROR_CANCELLED);
-                }
+                launched = true;
+                image?.Dispose();
+                return WaitForTree(proc.Handle, proc.Id, IntPtr.Zero, launchFloorFt, clock, timeout, cancellationToken);
             }
-
-            return new RunResult(false, false, false, -1, err);
+            catch (Win32Exception wex)
+            {
+                return new RunResult(launched, false, false, -1, wex.NativeErrorCode,
+                    Cancelled: wex.NativeErrorCode == ERROR_CANCELLED);
+            }
         }
         finally
         {

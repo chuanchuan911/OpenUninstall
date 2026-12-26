@@ -22,14 +22,15 @@ import type {
 } from "../types";
 import { formatSizeKb } from "../lib/themes";
 import { bridge } from "../lib/bridge";
-import { isCriticalApp, resolveEffectiveUninstallCommand } from "../lib/safetyLogic";
+import { Dialog } from "./Dialog";
+import { getBatchPlan, isCriticalApp } from "../lib/safetyLogic";
 import { AppIcon } from "./AppIcon";
+import { useReviewPage } from "./useReviewPage";
 
 interface UninstallModalProps {
   apps: AppItem[];
   initialSilent: boolean;
   defaultAutoScanJunk: boolean;
-  isElevated: boolean;
   liveProgress: ProgressEvent | null;
   onClose: () => void;
   onCompleted: () => void;
@@ -42,7 +43,6 @@ export function UninstallModal({
   apps,
   initialSilent,
   defaultAutoScanJunk,
-  isElevated,
   liveProgress,
   onClose,
   onCompleted,
@@ -54,7 +54,7 @@ export function UninstallModal({
     [apps]
   );
   const [step, setStep] = useState<Step>("confirm");
-  const [showPreflight, setShowPreflight] = useState(() => apps.length <= 2);
+  const [showPreflight, setShowPreflight] = useState(true);
   // 高危硬件驱动/系统组件默认关闭静默模式，优先走官方交互向导降低蓝屏/断网风险
   const [silent, setSilent] = useState(() => (criticalApps.length > 0 ? false : initialSilent));
   const [autoScanJunk, setAutoScanJunk] = useState(defaultAutoScanJunk);
@@ -66,6 +66,12 @@ export function UninstallModal({
   const [cleanResult, setCleanResult] = useState<CleanJunkResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inFlightRef = useRef(false);
+  const cancelRef = useRef(false);
+  const { effectiveSilent, entries, reason } = useMemo(() => getBatchPlan(apps, silent), [apps, silent]);
+  const review = useReviewPage(apps.length, "卸载计划");
+  const results = useReviewPage(result?.results.length ?? 0, "卸载结果");
+  const canStart = apps.length > 0 && !reason && (!criticalApps.length || confirmProtected);
+  const canClose = step !== "running" && !cleaning;
 
   const totalSizeKb = useMemo(
     () => apps.reduce((acc, a) => acc + Math.max(0, a.sizeKb), 0),
@@ -73,57 +79,78 @@ export function UninstallModal({
   );
 
   const startUninstall = async () => {
-    if (inFlightRef.current) return;
-    if (criticalApps.length > 0 && !confirmProtected) return;
+    if (inFlightRef.current || step !== "confirm" || !canStart) return;
     inFlightRef.current = true;
     setStep("running");
     setErrorMsg(null);
-    const effectiveSilent = criticalApps.length > 0 ? false : silent;
+    const planTokens = Object.fromEntries(entries.map(({ app, plan }) => [app.id, plan!.token]));
     try {
       const res = await bridge.uninstallBatch(
         apps.map((a) => a.id),
         effectiveSilent,
         autoScanJunk,
-        criticalApps.length > 0 ? confirmProtected : false
+        criticalApps.length > 0 && confirmProtected,
+        planTokens
       );
-      setResult(res);
+      if (!Array.isArray(res?.results) || !res.results.length || !Array.isArray(res.detectedJunk)) {
+        throw new Error("宿主未返回有效卸载结果，请刷新后核实状态");
+      }
+      const uncertain = res.results.some(r => r.timedOut || r.executionUncertain);
+      // Only verified successful targets can account for a post-uninstall scan.
+      const returned = new Set(res.results.map(r => r.appId));
+      const removed = new Set(res.results.filter(r => r.ok === true && r.exitCode !== 3010).map(r => r.appId));
+      const unexpectedJunk = res.detectedJunk.length > 0 && (
+        res.results.length !== apps.length || returned.size !== apps.length ||
+        apps.some(a => !returned.has(a.id)) || !removed.size ||
+        res.detectedJunk.some(item => item.appId && !removed.has(item.appId))
+      );
+      const detectedJunk = uncertain || unexpectedJunk || !autoScanJunk ? [] : res.detectedJunk;
+      if (uncertain) setErrorMsg("卸载程序可能仍在运行，已暂停清理。请核实状态后再重新扫描。");
+      else if (unexpectedJunk) setErrorMsg("残留与卸载结果不一致，已暂停清理。请核实状态后再重新扫描。");
+      setResult({ ...res, detectedJunk });
       const defaults = new Set<string>();
-      for (const j of res.detectedJunk) {
+      for (const j of detectedJunk) {
         if (j.defaultChecked && j.safetyAllowed) defaults.add(j.id);
       }
       setSelectedJunkIds(defaults);
       setStep("result");
-      onCompleted();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
       setStep("result");
     } finally {
       inFlightRef.current = false;
+      onCompleted();
     }
   };
 
   const handleCleanSelectedJunk = async () => {
-    if (!result || selectedJunkIds.size === 0 || inFlightRef.current) return;
+    if (!result || !selectedJunkIds.size || inFlightRef.current || step !== "result") return;
+    const ids = result.detectedJunk.filter(j => j.safetyAllowed && selectedJunkIds.has(j.id)).map(j => j.id);
+    if (ids.length !== selectedJunkIds.size) return;
+    setErrorMsg(null);
     inFlightRef.current = true;
     setCleaning(true);
     try {
       const label = apps.length === 1 ? apps[0].name : `batch-${apps.length}-apps`;
-      const res = await bridge.cleanJunk(Array.from(selectedJunkIds), label);
+      const res = await bridge.cleanJunk(ids, label);
+      if (!res || !Array.isArray(res.errors)) throw new Error("宿主未返回有效清理结果");
       setCleanResult(res);
       setStep("cleaned");
       if (res.ok) {
-        onToast(`已安全清理 ${res.deleted} 项残留并生成回滚清单`);
+        onToast(`已处理 ${res.deleted} 项残留`);
       } else if (res.deleted > 0) {
-        onToast(`已移入回收站 ${res.deleted} 项，${res.failed} 项失败或被拦截`);
+        onToast(`已处理 ${res.deleted} 项，${res.failed} 项失败或被拦截`);
       } else {
         onToast(res.errors[0] || `清理失败：共 ${res.failed} 项未完成`);
       }
-      onCompleted();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg("清理状态未确认，请重新扫描后再操作。" + (err instanceof Error ? err.message : String(err)));
+      setSelectedJunkIds(new Set());
+      setResult(prev => prev && { ...prev, detectedJunk: [] });
     } finally {
       inFlightRef.current = false;
       setCleaning(false);
+      onCompleted();
     }
   };
 
@@ -144,9 +171,9 @@ export function UninstallModal({
   }, [result, selectedJunkIds]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[4px] p-4">
+    <Dialog titleId="uninstall-title" onDismiss={canClose ? onClose : null}>
       <div
-        className="w-full max-w-[620px] max-h-[82vh] rounded-2xl flex flex-col overflow-hidden animate-in"
+        className="w-full max-w-[620px] max-h-[calc(100dvh-2rem)] rounded-2xl flex flex-col overflow-hidden animate-in"
         style={{
           backgroundColor: "var(--bg-elevated)",
           boxShadow: "var(--shadow-popover)",
@@ -157,21 +184,22 @@ export function UninstallModal({
           style={{ borderColor: "var(--hairline)" }}
         >
           <div>
-            <h3 className="font-semibold text-[15.5px]" style={{ color: "var(--ink-primary)" }}>
+            <h3 id="uninstall-title" aria-live="polite" className="font-semibold text-[15.5px]" style={{ color: "var(--ink-primary)" }}>
               {step === "confirm" && `确认卸载 ${apps.length} 个应用`}
-              {step === "running" && "正在高速卸载并追踪子进程树…"}
-              {step === "result" && "卸载完成 · 深度残留复核"}
-              {step === "cleaned" && "清理完成"}
+              {step === "running" && "正在处理卸载请求…"}
+              {step === "result" && (result ? "卸载结果" : "未能确认卸载结果")}
+              {step === "cleaned" && "清理结果"}
             </h3>
             <p className="text-[12px] mt-0.5" style={{ color: "var(--ink-muted)" }}>
-              {step === "confirm" && `预计释放 ${formatSizeKb(totalSizeKb)}，卸载前自动无损备份注册表`}
-              {step === "running" && "Win32 Job Object 确保卸载子进程全部退出后再扫残留"}
-              {step === "result" && "默认仅勾选高置信安全残留，所有文件移入可回滚批次回收站"}
-              {step === "cleaned" && "可在「恢复」页面随时预演校验或一键还原"}
+              {step === "confirm" && `登记占用约 ${formatSizeKb(totalSizeKb)}，实际腾出的空间取决于卸载结果。`}
+              {step === "running" && "请等待宿主返回结果。停止等待不会终止正在运行的卸载程序。"}
+              {step === "result" && result && "请核对每项结果。需要清理的残留须另行确认。"}
+              {step === "cleaned" && "移入回收站的文件仍占用空间，能否还原取决于备份与清单。"}
             </p>
           </div>
-          {step !== "running" && (
+          {canClose && (
             <button
+              aria-label="关闭卸载窗口"
               type="button"
               onClick={onClose}
               className="w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer hover:opacity-75"
@@ -185,8 +213,14 @@ export function UninstallModal({
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
           {step === "confirm" && (
             <>
-              <div className="divide-y max-h-[200px] overflow-y-auto" style={{ borderColor: "var(--hairline)" }}>
-                {apps.map((a) => (
+              {review.controls && (
+                <div className="space-y-1">
+                  <p className="text-[12px]">应用与预检明细同步翻页。确认后将提交全部 {apps.length} 项。</p>
+                  {review.controls}
+                </div>
+              )}
+              <div key={review.start} className="divide-y max-h-[200px] overflow-y-auto" style={{ borderColor: "var(--hairline)" }}>
+                {apps.slice(review.start, review.end).map((a) => (
                   <div
                     key={a.id}
                     className="py-2.5 flex items-center gap-3"
@@ -214,11 +248,14 @@ export function UninstallModal({
                   desc={
                     criticalApps.length > 0
                       ? "含高危硬件驱动/系统组件时强制关闭静默模式，必须走官方交互向导"
-                      : "自动追加 MSI / NSIS / Inno / Squirrel 静默参数"
+                      : "请求静默模式，实际执行方式以各项宿主计划为准"
                   }
-                  checked={criticalApps.length > 0 ? false : silent}
+                  checked={effectiveSilent}
                   disabled={criticalApps.length > 0}
-                  onChange={setSilent}
+                  onChange={value => {
+                    setSilent(value);
+                    setShowPreflight(true);
+                  }}
                 />
                 <ModalSwitch
                   label="卸载后自动深度扫残留"
@@ -240,6 +277,7 @@ export function UninstallModal({
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <div className="space-y-1">
                       <div className="font-semibold">高危警告：包含硬件驱动或系统核心组件（可能导致蓝屏 / 黑屏 / 断网）</div>
+                      {apps.length > 1 && <p>宿主只允许单独卸载高危组件，请返回队列分开处理。</p>}
                       <div className="text-[11.5px] opacity-90">
                         涉及项目：{criticalApps.map((a) => a.name).join("、")}。已自动为您取消勾选静默模式，强烈建议先确认是否真的需要卸载。
                       </div>
@@ -257,7 +295,7 @@ export function UninstallModal({
                 </div>
               )}
 
-              {cautionApps.length > 0 && criticalApps.length === 0 && (
+              {cautionApps.length > 0 && (
                 <div
                   className="rounded-xl border p-3 flex items-start gap-2 text-[12px]"
                   style={{
@@ -268,14 +306,16 @@ export function UninstallModal({
                 >
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
-                    注意：{cautionApps.map((a) => a.name).join("、")} 属于公共共享运行库，卸载可能导致其他游戏或软件无法启动。
+                    {cautionApps.map(a => `${a.name} · ${a.riskReason || "请谨慎卸载"}`).join("。")}
                   </span>
                 </div>
               )}
 
+              {reason && <p role="alert" className="text-[12px] break-all" style={{ color: "var(--danger)" }}>{reason}</p>}
               <div className="rounded-xl border overflow-hidden" style={{ borderColor: "var(--hairline)" }}>
                 <button
                   type="button"
+                  aria-expanded={showPreflight}
                   onClick={() => setShowPreflight((v) => !v)}
                   className="w-full px-3.5 py-2.5 flex items-center justify-between text-[12px] font-medium cursor-pointer"
                   style={{
@@ -290,48 +330,41 @@ export function UninstallModal({
                   {showPreflight ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                 </button>
                 {showPreflight && (
-                  <div className="divide-y max-h-[180px] overflow-y-auto px-3.5" style={{ borderColor: "var(--hairline)" }}>
-                    {apps.map((a) => {
-                      const effSilent = criticalApps.length > 0 ? false : silent;
-                      const preview = resolveEffectiveUninstallCommand(a, effSilent, isElevated);
-                      return (
-                        <div key={a.id} className="py-2.5 space-y-1 text-[11px]" style={{ borderColor: "var(--hairline)" }}>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium truncate" style={{ color: "var(--ink-primary)" }}>
-                              {a.name}
-                            </span>
-                            <span className="shrink-0" style={{ color: "var(--ink-muted)" }}>
-                              {preview.modeLabel} · {preview.willBackupReg ? "自动备份注册表" : "无注册表键"}
-                            </span>
-                          </div>
-                          <div className="mono break-all select-text opacity-85" style={{ color: "var(--ink-secondary)" }}>
-                            {preview.command}
-                          </div>
-                          {preview.needsAdminHint && (
-                            <div style={{ color: "var(--warning)" }}>
-                              提示：该应用为系统级安装，当前非管理员模式，若卸载需要权限将弹出 UAC 确认框。
+                  <div key={review.start} className="divide-y max-h-[180px] overflow-y-auto px-3.5" style={{ borderColor: "var(--hairline)" }}>
+                    {entries.slice(review.start, review.end).map(({ app, plan, reason: blocked }) => (
+                      <div key={app.id} className="py-2.5 space-y-1 text-[11.5px] break-all" style={{ borderColor: "var(--hairline)" }}>
+                        <div className="font-medium">{app.name}</div>
+                        {blocked ? <p style={{ color: "var(--danger)" }}>{blocked}</p> : plan && (
+                          <>
+                            <div style={{ color: "var(--ink-secondary)" }}>
+                              {plan.modeLabel} · {plan.willBackupReg ? "计划备份卸载注册表项" : "不备份注册表"}
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                            <div className="mono select-text whitespace-pre-wrap">{plan.command}</div>
+                            {plan.reason && <p>{plan.reason}</p>}
+                            {plan.needsAdminHint && (
+                              <div style={{ color: "var(--warning)" }}>此操作可能需要管理员权限。</div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
 
               <div className="flex items-center gap-2 text-[12px]" style={{ color: "var(--ink-muted)" }}>
                 <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: "var(--success)" }} />
-                <span>卸载前自动无损备份注册表，所有执行记录写入本地审计日志（audit.jsonl）</span>
+                <span>注册表备份无法恢复应用文件。实际备份请以卸载结果和恢复记录为准。</span>
               </div>
             </>
           )}
 
           {step === "running" && (
-            <div className="py-12 flex flex-col items-center justify-center gap-4 text-center">
+            <div role="status" className="py-12 flex flex-col items-center justify-center gap-4 text-center">
               <Loader2 className="w-7 h-7 animate-spin" style={{ color: "var(--ink-primary)" }} />
               <div className="space-y-1 max-w-md">
                 <div className="text-[14px] font-medium" style={{ color: "var(--ink-primary)" }}>
-                  {liveProgress?.message || "正在启动卸载程序…"}
+                  {errorMsg || liveProgress?.message || "正在启动卸载程序…"}
                 </div>
                 <div className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
                   如系统弹出 UAC 或卸载向导窗口，请按提示确认
@@ -358,15 +391,21 @@ export function UninstallModal({
           {step === "result" && (
             <>
               {errorMsg && (
-                <div className="flex items-center gap-2 text-[12.5px]" style={{ color: "var(--danger)" }}>
+                <div role="alert" className="flex items-center gap-2 text-[12.5px]" style={{ color: "var(--danger)" }}>
                   <AlertTriangle className="w-4 h-4 shrink-0" />
                   <span>{errorMsg}</span>
                 </div>
               )}
 
+              {result && results.controls && (
+                <div className="space-y-1 text-[12px]">
+                  <p>共 {result.results.length} 项，失败或待核实 {result.results.filter(r => !r.ok || r.timedOut || r.executionUncertain || r.exitCode === 3010).length} 项</p>
+                  {results.controls}
+                </div>
+              )}
               {result && (
                 <div className="divide-y border-y" style={{ borderColor: "var(--hairline)" }}>
-                  {result.results.map((r, idx) => (
+                  {result.results.slice(results.start, results.end).map((r, idx) => (
                     <div
                       key={`${r.appId || "item"}-${idx}`}
                       className="py-2.5 flex items-center justify-between gap-2 text-[12.5px]"
@@ -374,7 +413,7 @@ export function UninstallModal({
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         {r.ok ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: r.error ? "var(--warning)" : "var(--success)" }} />
+                          <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: r.error || r.exitCode === 3010 ? "var(--warning)" : "var(--success)" }} />
                         ) : (
                           <XCircle className="w-4 h-4 shrink-0" style={{ color: "var(--danger)" }} />
                         )}
@@ -384,9 +423,10 @@ export function UninstallModal({
                       </div>
                       <span
                         className="text-[11.5px] shrink-0 text-right max-w-[55%] break-words"
-                        style={{ color: r.ok ? (r.error ? "var(--warning)" : "var(--success)") : "var(--danger)" }}
+                        style={{ color: r.ok ? (r.error || r.exitCode === 3010 ? "var(--warning)" : "var(--success)") : "var(--danger)" }}
                       >
-                        {r.ok ? (r.error || "已卸载") : r.error || `退出码 ${r.exitCode}`}
+                        {r.error || (r.timedOut || r.executionUncertain ? "结果未确认，请核实状态" : r.exitCode === 3010 ? "请在重启后核实卸载结果" : r.ok ? "已卸载" : `退出码 ${r.exitCode}`)}
+                        {r.backupPath && <span className="block select-text break-all">备份记录 · {r.backupPath}</span>}
                       </span>
                     </div>
                   ))}
@@ -411,10 +451,14 @@ export function UninstallModal({
                       const checked = selectedJunkIds.has(j.id);
                       const isSafe = j.confidence === "veryGood" || j.confidence === "good";
                       return (
-                        <div
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={checked}
+                          disabled={!j.safetyAllowed || cleaning}
                           key={j.id}
-                          onClick={() => j.safetyAllowed && toggleJunk(j.id)}
-                          className="py-2.5 flex items-start gap-2.5 cursor-pointer"
+                          onClick={() => toggleJunk(j.id)}
+                          className="w-full text-left py-2.5 flex items-start gap-2.5 cursor-pointer"
                           style={{
                             borderColor: "var(--hairline)",
                             opacity: j.safetyAllowed ? 1 : 0.45,
@@ -453,15 +497,15 @@ export function UninstallModal({
                               {j.safetyAllowed ? j.detail : `安全闸门已拦截：${j.safetyReason}`}
                             </div>
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
                 </div>
               ) : (
-                result && (
+                result && !errorMsg && (
                   <div className="py-6 text-center text-[12.5px]" style={{ color: "var(--ink-muted)" }}>
-                    未发现额外残留，系统保持洁净。
+                    {autoScanJunk ? "本次未返回残留项。" : "本次未启用自动残留扫描。"}
                   </div>
                 )
               )}
@@ -479,7 +523,7 @@ export function UninstallModal({
               )}
               <div className="text-[15px] font-semibold" style={{ color: "var(--ink-primary)" }}>
                 {cleanResult.ok
-                  ? `已安全移入回收站 ${cleanResult.deleted} 项（释放 ${formatSizeKb(cleanResult.freedKb)}）`
+                  ? `已处理 ${cleanResult.deleted} 项残留`
                   : `清理完成：成功 ${cleanResult.deleted} 项，失败/拦截 ${cleanResult.failed} 项`}
               </div>
               {cleanResult.manifestPath && (
@@ -497,7 +541,7 @@ export function UninstallModal({
                   }}
                 >
                   {cleanResult.errors.map((err, idx) => (
-                    <div key={idx} className="break-all">
+                        <div key={idx} className="break-all">
                       {err}
                     </div>
                   ))}
@@ -523,7 +567,7 @@ export function UninstallModal({
               </button>
               <button
                 type="button"
-                disabled={criticalApps.length > 0 && !confirmProtected}
+                disabled={!canStart}
                 onClick={startUninstall}
                 className="h-9 px-4.5 rounded-xl text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                 style={{ backgroundColor: "var(--danger)", color: "#ffffff" }}
@@ -539,8 +583,15 @@ export function UninstallModal({
               type="button"
               disabled={cancelling}
               onClick={() => {
+                if (cancelRef.current) return;
+                cancelRef.current = true;
                 setCancelling(true);
-                bridge.cancelUninstall().catch(() => {});
+                setErrorMsg(null);
+                bridge.cancelUninstall().catch(err => {
+                  cancelRef.current = false;
+                  setCancelling(false);
+                  if (inFlightRef.current) setErrorMsg("停止等待失败：" + (err instanceof Error ? err.message : String(err)));
+                });
               }}
               className="h-9 px-4 rounded-xl border text-[12.5px] font-medium cursor-pointer disabled:opacity-45"
               style={{
@@ -557,6 +608,7 @@ export function UninstallModal({
             <>
               <button
                 type="button"
+                disabled={cleaning}
                 onClick={onClose}
                 className="h-9 px-4 rounded-xl text-[12.5px] font-medium cursor-pointer"
                 style={{ color: "var(--ink-secondary)" }}
@@ -590,7 +642,7 @@ export function UninstallModal({
           )}
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -619,6 +671,9 @@ function ModalSwitch({
       </div>
       <button
         type="button"
+        role="switch"
+        aria-label={label}
+        aria-checked={checked}
         disabled={disabled}
         onClick={() => !disabled && onChange(!checked)}
         className="w-9.5 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer disabled:cursor-not-allowed shrink-0 flex items-center"

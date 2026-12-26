@@ -1,14 +1,13 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): require a private uninstall location and exact MSI product identifiers.
 */
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using Klocman.Extensions;
 using UninstallTools.Junk.Confidence;
 using UninstallTools.Junk.Containers;
 using UninstallTools.Properties;
@@ -28,36 +27,24 @@ namespace UninstallTools.Junk.Finders.Drive
         public override IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
         {
             var uninLoc = target.UninstallerLocation;
-            if (string.IsNullOrEmpty(uninLoc)) yield break;
-            
-            if (_allProgramFiles.Any(x => uninLoc.StartsWith(x, StringComparison.InvariantCultureIgnoreCase))
-                && !CheckIfDirIsStillUsed(uninLoc, GetOtherInstallLocations(target)))
+            if (JunkPath.Normalize(uninLoc) == null) yield break;
+
+            if (_allProgramFiles.Any(root => JunkPath.Within(root, uninLoc, false)) &&
+                OwnsPath(target, uninLoc, true))
             {
-                var resultNode = GetJunkNodeFromLocation(Enumerable.Empty<string>(), uninLoc, target);
-                if (resultNode != null)
-                    yield return resultNode;
+                var node = GetJunkNodeFromLocation(GetOtherInstallLocations(target), uninLoc, target);
+                if (node != null) yield return node;
             }
-            else if (target.UninstallerKind == UninstallerType.Msiexec && !target.BundleProviderKey.IsEmpty())
+            else if (target.UninstallerKind == UninstallerType.Msiexec && target.BundleProviderKey != Guid.Empty &&
+                     string.Equals(JunkPath.Normalize(uninLoc), Path.Combine(UninstallToolsGlobalConfig.WindowsDirectory, "Installer"),
+                         StringComparison.OrdinalIgnoreCase))
             {
-                FileSystemInfo[] matchedItems;
-                try
-                {
-                    var winInstallerDir = new DirectoryInfo(uninLoc);
-
-                    matchedItems = winInstallerDir.GetFileSystemInfos($"*{target.BundleProviderKey}*");
-                }
-                catch (SystemException e)
-                {
-                    Trace.WriteLine(e);
-                    yield break;
-                }
-
-                foreach (var fileSystemInfo in matchedItems)
-                {
-                    var junk = new FileSystemJunk(fileSystemInfo, target, this);
-                    junk.Confidence.Add(ConfidenceRecords.ExplicitConnection);
-                    yield return junk;
-                }
+                // Never wildcard-match a GUID in arbitrary folders. Windows installer caches are shared.
+                var item = new DirectoryInfo(Path.Combine(uninLoc, target.BundleProviderKey.ToString("B")));
+                if (!JunkPath.IsLocalTree(item)) yield break;
+                var node = new FileSystemJunk(item, target, this);
+                node.Confidence.Add(ConfidenceRecords.ManualReview);
+                yield return node;
             }
         }
 

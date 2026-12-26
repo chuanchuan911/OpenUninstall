@@ -1,19 +1,72 @@
-using System.Collections.Concurrent;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using UninstallTools;
 
 namespace OpenUninstall.Core;
 
+/// <summary>宿主的本地资源路径。先按盘符和路径段拒绝网络、设备、数据流及重解析点，再访问叶节点。</summary>
+public static class LocalResourcePath
+{
+    public static bool TryValidate(string? raw, out string path, bool allowMissing = false)
+    {
+        path = "";
+        if (string.IsNullOrWhiteSpace(raw) || raw.Length < 3 ||
+            !char.IsAsciiLetter(raw[0]) || raw[1] != ':' || raw[2] is not ('\\' or '/') ||
+            raw.AsSpan(2).IndexOf(':') >= 0 || raw.Any(char.IsControl))
+            return false;
+
+        try
+        {
+            var input = raw.Replace('/', '\\').TrimEnd('\\');
+            var parts = input.Length > 2 ? input[3..].Split('\\') : Array.Empty<string>();
+            foreach (var part in parts)
+            {
+                if (part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') ||
+                    part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                    return false;
+                var stem = part.Split('.')[0].TrimEnd().ToUpperInvariant();
+                if (stem is "CON" or "NUL" or "PRN" or "AUX" or "CONIN$" or "CONOUT$" ||
+                    (stem.Length == 4 && (stem[..3] is "COM" or "LPT") && "0123456789¹²³".Contains(stem[3])))
+                    return false;
+            }
+            var current = raw[..2] + "\\";
+            if (new DriveInfo(current).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+                return false;
+            foreach (var part in parts)
+            {
+                current = Path.Combine(current, part);
+                try
+                {
+                    if ((File.GetAttributes(current) & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
+                        return false;
+                }
+                catch (Exception ex) when (allowMissing && ex is (FileNotFoundException or DirectoryNotFoundException))
+                {
+                    break;
+                }
+            }
+            path = input.Length == 2 ? current : input;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+}
+
 /// <summary>
-/// 高速按需 32×32 PNG 图标缓存：优先使用 BCUninstaller 解析结果（支持 UWP/Steam/Win32），
-/// 失败时回退至 Win32 PrivateExtractIconsW，内存缓存直接供 WebView2 虚拟主机流式返回。
+/// 按扫描条目缓存 48×48 PNG。刷新后相同应用 ID 的新条目不会复用旧图标或旧的提取失败结果。
 /// </summary>
 public sealed class IconCacheService
 {
-    private readonly ConcurrentDictionary<string, byte[]> _pngCache = new(StringComparer.Ordinal);
+    private static readonly string[] KnownIcons =
+        ["DisplayIcon.ico", "Icon.ico", "app.ico", "appicon.ico", "application.ico", "logo.ico"];
+
+    private readonly ConditionalWeakTable<ApplicationUninstallerEntry, Lazy<byte[]?>> _pngCache = new();
     private readonly Lazy<byte[]> _fallbackPng;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -36,12 +89,8 @@ public sealed class IconCacheService
         if (string.IsNullOrWhiteSpace(appId) || entry == null)
             return null;
 
-        if (_pngCache.TryGetValue(appId, out var cached))
-            return cached.Length > 0 ? cached : null;
-
-        var bytes = ExtractPngForEntry(entry);
-        _pngCache[appId] = bytes ?? Array.Empty<byte>();
-        return bytes;
+        return _pngCache.GetValue(entry, static item =>
+            new Lazy<byte[]?>(() => ExtractPngForEntry(item))).Value;
     }
 
     public byte[] GetIconPng(string appId, ApplicationUninstallerEntry? entry)
@@ -49,11 +98,13 @@ public sealed class IconCacheService
         return GetRealIconPng(appId, entry) ?? _fallbackPng.Value;
     }
 
-    private static byte[]? ExtractPngForEntry(ApplicationUninstallerEntry? entry)
-    {
-        if (entry == null) return null;
+    // GDI+ 对损坏或不支持的图像也可能报告 OutOfMemoryException。
+    private static bool InvalidIcon(Exception ex) => ex is ArgumentException or InvalidOperationException
+        or ExternalException or OutOfMemoryException or IOException or UnauthorizedAccessException or NotSupportedException;
 
-        // 1. 优先尝试从 DisplayIcon 直接按 32x32 清晰提取（避免 16px 模糊拉伸）
+    private static byte[]? ExtractPngForEntry(ApplicationUninstallerEntry entry)
+    {
+        // 1. 优先尝试从 DisplayIcon 直接按 48x48 清晰提取（避免 16px 模糊拉伸）
         if (!string.IsNullOrWhiteSpace(entry.DisplayIcon))
         {
             var png = TryExtractFromSpec(entry.DisplayIcon);
@@ -68,17 +119,36 @@ public sealed class IconCacheService
             if (icon != null)
                 return IconToPngBytes(icon);
         }
-        catch
+        catch (Exception ex) when (InvalidIcon(ex))
         {
-            // 忽略提取异常，继续回退
+            // 缓存图标不可用，继续尝试本地安装目录。
         }
 
-        // 3. 回退到安装目录或卸载器可执行文件（拒绝 UNC 路径防 SMB 离线卡死）
-        if (!string.IsNullOrWhiteSpace(entry.InstallLocation) &&
-            !entry.InstallLocation.TrimStart().StartsWith(@"\\", StringComparison.Ordinal) &&
-            Directory.Exists(entry.InstallLocation))
+        // 3. BCU 快速扫描不再解码图标。只为当前请求复核候选目录和文件，避免读入离线或重定向资源。
+        foreach (var candidate in new[] { entry.InstallLocation, entry.UninstallerLocation }.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var bestExe = FindBestExe(entry.InstallLocation, entry.DisplayName);
+            if (!LocalResourcePath.TryValidate(candidate, out var folder) ||
+                folder.Length <= 3 || !Directory.Exists(folder)) continue;
+            foreach (var name in KnownIcons)
+            {
+                var file = Path.Combine(folder, name);
+                if (!LocalResourcePath.TryValidate(file, out _) || !File.Exists(file)) continue;
+                var png = TryExtractFromFile(file, 0);
+                if (png != null) return png;
+            }
+        }
+        foreach (var candidate in entry.GetSortedExecutables().Take(2))
+        {
+            if (!LocalResourcePath.TryValidate(candidate, out var path) || !File.Exists(path)) continue;
+            var png = TryExtractFromFile(path, 0);
+            if (png != null) return png;
+        }
+
+        // 4. 回退到安装目录或卸载器可执行文件（拒绝 UNC 路径防 SMB 离线卡死）
+        if (LocalResourcePath.TryValidate(entry.InstallLocation, out var installDir) &&
+            installDir.Length > 3 && Directory.Exists(installDir))
+        {
+            var bestExe = FindBestExe(installDir, entry.DisplayName);
             if (!string.IsNullOrWhiteSpace(bestExe))
             {
                 var png = TryExtractFromFile(bestExe, 0);
@@ -86,12 +156,10 @@ public sealed class IconCacheService
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(entry.UninstallerFullFilename) &&
-            !entry.UninstallerFullFilename.TrimStart().StartsWith(@"\\", StringComparison.Ordinal) &&
-            File.Exists(entry.UninstallerFullFilename) &&
-            !entry.UninstallerFullFilename.EndsWith("msiexec.exe", StringComparison.OrdinalIgnoreCase))
+        if (LocalResourcePath.TryValidate(entry.UninstallerFullFilename, out var uninstaller) &&
+            File.Exists(uninstaller) && !uninstaller.EndsWith("msiexec.exe", StringComparison.OrdinalIgnoreCase))
         {
-            var png = TryExtractFromFile(entry.UninstallerFullFilename, 0);
+            var png = TryExtractFromFile(uninstaller, 0);
             if (png != null) return png;
         }
 
@@ -127,69 +195,63 @@ public sealed class IconCacheService
             }
         }
 
-        s = Environment.ExpandEnvironmentVariables(s.Trim('"'));
-        // 拒绝 UNC 网络路径防离线卡死
-        if (s.StartsWith(@"\\", StringComparison.Ordinal) || !File.Exists(s))
+        if (!LocalResourcePath.TryValidate(Environment.ExpandEnvironmentVariables(s.Trim('"')), out var path)
+            || !File.Exists(path))
             return null;
 
         // UWP / MSIX 应用常直接给 PNG 图片路径
-        var ext = Path.GetExtension(s).ToLowerInvariant();
-        if (ext is ".png" or ".jpg" or ".bmp")
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp")
         {
             try
             {
-                using var img = Image.FromFile(s);
+                using var file = File.OpenRead(path);
+                if (file.Length > 16 * 1024 * 1024) return null;
+                using var img = Image.FromStream(file, useEmbeddedColorManagement: false, validateImageData: false);
+                if (img.Width > 4096 || img.Height > 4096) return null;
                 return ResizeToPng(img, 48);
             }
-            catch { return null; }
+            catch (Exception ex) when (InvalidIcon(ex)) { return null; }
         }
 
-        return TryExtractFromFile(s, idx);
+        return TryExtractFromFile(path, idx);
     }
 
     private static byte[]? TryExtractFromFile(string filePath, int iconIndex)
     {
-        var handles = new IntPtr[1];
-        var ids = new uint[1];
-        try
+        if (Path.GetExtension(filePath).ToLowerInvariant() is not (".ico" or ".exe" or ".dll" or ".icl" or ".cpl"))
+            return null;
+        byte[]? Extract(int index, int size)
         {
-            var count = PrivateExtractIconsW(filePath, iconIndex, 48, 48, handles, ids, 1, 0);
-            if ((count == 0 || count == uint.MaxValue || handles[0] == IntPtr.Zero) && iconIndex != 0)
-                count = PrivateExtractIconsW(filePath, 0, 48, 48, handles, ids, 1, 0);
-            if (count == 0 || count == uint.MaxValue || handles[0] == IntPtr.Zero)
-                count = PrivateExtractIconsW(filePath, iconIndex, 32, 32, handles, ids, 1, 0);
-
-            if (count > 0 && count != uint.MaxValue && handles[0] != IntPtr.Zero)
+            var handles = new IntPtr[1];
+            try
             {
-                try
-                {
-                    using var icon = Icon.FromHandle(handles[0]);
-                    return IconToPngBytes(icon);
-                }
-                finally
-                {
-                    DestroyIcon(handles[0]);
-                }
+                var count = PrivateExtractIconsW(filePath, index, size, size, handles, new uint[1], 1, 0);
+                if (count != 1 || handles[0] == IntPtr.Zero) return null;
+                using var icon = Icon.FromHandle(handles[0]);
+                return IconToPngBytes(icon);
+            }
+            catch (Exception ex) when (InvalidIcon(ex)) { return null; }
+            finally
+            {
+                if (handles[0] != IntPtr.Zero) DestroyIcon(handles[0]);
             }
         }
-        catch
-        {
-            // 忽略单个损坏文件
-        }
-        return null;
+        return Extract(iconIndex, 48) ?? (iconIndex != 0 ? Extract(0, 48) : null) ?? Extract(iconIndex, 32);
     }
 
     private static string? FindBestExe(string dir, string displayName)
     {
         try
         {
-            var normName = new string(displayName.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+            var normName = new string((displayName ?? "").Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
             string? best = null;
             int bestScore = -1;
             long bestSize = -1;
 
-            foreach (var file in Directory.EnumerateFiles(dir, "*.exe"))
+            foreach (var file in Directory.EnumerateFiles(dir, "*.exe").Take(256))
             {
+                if (!LocalResourcePath.TryValidate(file, out _)) continue;
                 var baseName = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
                 if (baseName.StartsWith("unins") || baseName.StartsWith("setup") ||
                     baseName.StartsWith("update") || baseName.StartsWith("crash") || baseName.Contains("helper"))
@@ -202,7 +264,7 @@ public sealed class IconCacheService
 
                 long len;
                 try { len = new FileInfo(file).Length; }
-                catch { continue; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
                 if (score > bestScore || (score == bestScore && len > bestSize))
                 {
                     bestScore = score;
@@ -212,7 +274,7 @@ public sealed class IconCacheService
             }
             return best;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return null;
         }

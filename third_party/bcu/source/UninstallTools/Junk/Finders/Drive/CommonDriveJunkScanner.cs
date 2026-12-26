@@ -2,6 +2,7 @@
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
     Modified by OpenUninstall (2026): skip directory reparse points (junctions/symlinks) during recursive junk traversal.
+    Modified by OpenUninstall (2026): bound traversal and require unambiguous full directory names.
 */
 
 using System;
@@ -10,7 +11,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Klocman.Extensions;
-using Klocman.Tools;
 using UninstallTools.Junk.Confidence;
 using UninstallTools.Junk.Containers;
 using UninstallTools.Properties;
@@ -19,7 +19,7 @@ namespace UninstallTools.Junk.Finders.Drive
 {
     public class CommonDriveJunkScanner : JunkCreatorBase
     {
-        private static IEnumerable<DirectoryInfo> _foldersToCheck;
+        private IEnumerable<DirectoryInfo> _foldersToCheck;
 
         public override void Setup(ICollection<ApplicationUninstallerEntry> allUninstallers)
         {
@@ -28,8 +28,9 @@ namespace UninstallTools.Junk.Finders.Drive
             var allDirs = UninstallToolsGlobalConfig.JunkSearchDirs.Concat(UninstallToolsGlobalConfig.GetAllProgramFiles());
             var validDirs = allDirs.Attempt(dir =>
                             {
+                                if (JunkPath.Normalize(dir) == null) return null;
                                 var dirinfo = new DirectoryInfo(dir);
-                                return dirinfo.Exists ? dirinfo : null;
+                                return JunkPath.IsLocalTree(dirinfo) ? dirinfo : null;
                             }).Where(x => x != null);
             _foldersToCheck = validDirs.DistinctBy(x => x.FullName.ToLowerInvariant()).ToList();
         }
@@ -43,66 +44,46 @@ namespace UninstallTools.Junk.Finders.Drive
 
         private IEnumerable<FileSystemJunk> FindJunkRecursively(DirectoryInfo directory, ApplicationUninstallerEntry uninstaller, int level = 0)
         {
-            var added = new List<FileSystemJunk>();
-            IEnumerable<FileSystemJunk> results = added;
+            var results = new List<FileSystemJunk>();
+            var remaining = 4096;
+            var pending = new Queue<(DirectoryInfo Parent, int Depth)>();
+            if (JunkPath.IsLocalTree(directory)) pending.Enqueue((directory, level));
+            while (remaining > 0 && pending.TryDequeue(out var next))
+                Visit(next.Parent, next.Depth);
+            return results;
 
-            try
+            void Visit(DirectoryInfo parent, int depth)
             {
-                var dirs = directory.GetDirectories();
-
-                foreach (var dir in dirs)
+                try
                 {
-                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
-                        continue;
-
-                    if (UninstallToolsGlobalConfig.IsSystemDirectory(dir))
-                        continue;
-
-                    FileSystemJunk newNode = null;
-                    if (!UninstallToolsGlobalConfig.IsKnownFolder(dir))
+                    if ((parent.Attributes & FileAttributes.ReparsePoint) != 0) return;
+                    foreach (var dir in parent.EnumerateDirectories())
                     {
-                        var generatedConfidence = GenerateConfidence(dir.GetNameWithoutExtension(), directory.FullName, uninstaller, level).ToList();
+                        if (--remaining < 0) break;
+                        if ((dir.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                            UninstallToolsGlobalConfig.IsSystemDirectory(dir))
+                            continue;
 
-                        if (generatedConfidence.Any())
+                        var confidence = GenerateConfidence(dir.Name, parent.FullName, uninstaller, depth).ToList();
+                        if (confidence.Count > 0 && !JunkPath.IsProtected(dir.FullName) &&
+                            !confidence.Contains(ConfidenceRecords.CompanyNameDidNotMatch) &&
+                            !ConfidenceGenerators.HasOtherOwner(uninstaller, AllUninstallers, dir.Name, depth > 0 ? parent.Name : null) &&
+                            !CheckIfDirIsStillUsed(dir.FullName, GetOtherInstallLocations(uninstaller)))
                         {
-                            newNode = new FileSystemJunk(dir, uninstaller, this);
-                            newNode.Confidence.AddRange(generatedConfidence);
-
-                            if (CheckIfDirIsStillUsed(dir.FullName, GetOtherInstallLocations(uninstaller)))
-                                newNode.Confidence.Add(ConfidenceRecords.DirectoryStillUsed);
-
-                            added.Add(newNode);
+                            var node = new FileSystemJunk(dir, uninstaller, this);
+                            node.Confidence.AddRange(confidence);
+                            results.Add(node);
                         }
-                    }
 
-                    if (level > 1) continue;
-
-                    var junkNodes = FindJunkRecursively(dir, uninstaller, level + 1).ToList();
-                    // ReSharper disable once PossibleMultipleEnumeration
-                    results = results.Concat(junkNodes);
-
-                    if (newNode != null)
-                    {
-                        // Check if the directory will have nothing left after junk removal.
-                        if (!dir.GetFiles().Any())
-                        {
-                            var subDirs = dir.GetDirectories();
-                            if (!subDirs.Any() || subDirs.All(d => junkNodes.Any(y => PathTools.PathsEqual(d.FullName, y.Path.FullName))))
-                                newNode.Confidence.Add(ConfidenceRecords.AllSubdirsMatched);
-                        }
+                        if (depth < 2 && remaining > 0)
+                            pending.Enqueue((dir, depth + 1));
                     }
                 }
-
-                ConfidenceGenerators.TestForSimilarNames(uninstaller, AllUninstallers, added.Select(x => new KeyValuePair<JunkResultBase, string>(x, x.Path.GetNameWithoutExtension())).ToList());
+                catch (SystemException ex)
+                {
+                    Trace.WriteLine(ex);
+                }
             }
-            catch (Exception ex)
-            {
-                if (Debugger.IsAttached) throw;
-                Trace.WriteLine(ex);
-            }
-
-            // ReSharper disable once PossibleMultipleEnumeration
-            return results;
         }
 
         private static IEnumerable<ConfidenceRecord> GenerateConfidence(string itemName, string itemParentPath,

@@ -1,0 +1,64 @@
+{
+  "zipSha256": "bd9779ae18b187bf10b400c4b19f9509e077253b0318d959ca828ebe7f1a7e31",
+  "packageVerifierTests": 15,
+  "verifiedFiles": 121,
+  "elapsedMs": 151518,
+  "zipRoundTrip": true,
+  "packageSource": "extracted ZIP",
+  "nsisRounds": [
+    1,
+    2
+  ],
+  "exactDetections": 2,
+  "discoveries": [
+    2,
+    2
+  ],
+  "cleaned": [
+    2,
+    2
+  ],
+  "scenariosPassed": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "fixturePathsAbsent": 9,
+  "cleanupVerified": true,
+  "rawSha256": {
+    "e2e.log": "97c067ff8f1192236ce50c51e495e66da307adf96b98ed35cbd2206ba145480d",
+    "accept-final-2.log": "20317b41fec677c0c9195db43ea2f07025128cb43f7283440afc34eb37d9daf1",
+    "crash.json": "e1f562f23f41725f5f54a2ae6a7a726da2bc0ad48382b263eb3ed380401de9ee",
+    "renders.json": "46268af8c39fff35f3862ecd58ed44f65540865061db9d1fe2b61ad7a1e4bdf6"
+  },
+  "earlierInterruptedTest": {
+    "priorState": "interrupted after successful dry run",
+    "payloadSHA256": "AB1AAA0BAA4FC1068E8052369ABB1343C75CBF01E9B8002FD61BC06D21B55BCB",
+    "attempts": [
+      {
+        "apply": true,
+        "exitCode": 0,
+        "restored": 2,
+        "failed": 0
+      },
+      {
+        "apply": true,
+        "exitCode": 0,
+        "restored": 0,
+        "failed": 0
+      }
+    ],
+    "registryKinds": [
+      "DWord",
+      "Binary"
+    ],
+    "cleanupVerified": true
+  }
+}

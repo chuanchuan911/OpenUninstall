@@ -13,6 +13,8 @@ import { bridge } from "../lib/bridge";
 
 interface TopBarProps {
   activeView: ViewId;
+  busy: boolean;
+  onToast: (msg: string) => void;
   onSelectView: (v: ViewId) => void;
   appCount: number;
   junkCount: number;
@@ -26,6 +28,8 @@ interface TopBarProps {
 
 export function TopBar({
   activeView,
+  busy,
+  onToast,
   onSelectView,
   appCount,
   junkCount,
@@ -39,6 +43,9 @@ export function TopBar({
   const [themeOpen, setThemeOpen] = useState(false);
   const popRef = useRef<HTMLDivElement>(null);
   const activeMeta = getThemeMeta(theme);
+  const [elevating, setElevating] = useState(false);
+  const themeRef = useRef<HTMLButtonElement>(null);
+  const reportError = (err: unknown) => onToast(err instanceof Error ? err.message : String(err));
 
   useEffect(() => {
     if (!themeOpen) return;
@@ -47,14 +54,25 @@ export function TopBar({
         setThemeOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setThemeOpen(false);
+        themeRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("mousedown", onDown);
+    };
   }, [themeOpen]);
 
   const handleDrag = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button, input, a, [data-no-drag='true']")) return;
-    bridge.windowStartDrag();
+    bridge.windowStartDrag().catch(reportError);
   };
 
   const tabs: { id: ViewId; label: string; count?: number | string }[] = [
@@ -69,16 +87,16 @@ export function TopBar({
       onMouseDown={handleDrag}
       onDoubleClick={(e) => {
         if ((e.target as HTMLElement).closest("button, [data-no-drag='true']")) return;
-        bridge.windowToggleMaximize();
+        bridge.windowToggleMaximize().catch(reportError);
       }}
-      className="h-[52px] shrink-0 px-4 flex items-center justify-between border-b select-none"
+      className="window-bar h-[52px] shrink-0 px-4 flex items-center justify-between border-b select-none"
       style={{
         backgroundColor: "var(--bg-base)",
         borderColor: "var(--hairline)",
       }}
     >
       {/* Left: Quiet Brand Mark */}
-      <div className="flex items-center gap-2.5 w-[220px]">
+      <div className="window-brand flex items-center gap-2.5 w-[220px]">
         <div
           className="w-6.5 h-6.5 rounded-[7px] flex items-center justify-center shrink-0"
           style={{
@@ -103,6 +121,7 @@ export function TopBar({
       {/* Center: Clean Segmented Pill Navigation */}
       <nav
         data-no-drag="true"
+        aria-label="主导航"
         className="flex items-center p-[3px] rounded-full border"
         style={{
           backgroundColor: "var(--bg-control)",
@@ -115,6 +134,8 @@ export function TopBar({
             <button
               key={tab.id}
               type="button"
+              aria-current={active ? "page" : undefined}
+              disabled={busy || elevating}
               onClick={() => onSelectView(tab.id)}
               className="h-[30px] px-4 rounded-full text-[12.5px] font-medium flex items-center gap-1.5 transition-all cursor-pointer"
               style={{
@@ -137,10 +158,12 @@ export function TopBar({
       </nav>
 
       {/* Right: Subtle Theme Dot + Admin + Minimal Window Controls */}
-      <div className="flex items-center justify-end gap-1.5 w-[220px]" data-no-drag="true">
+      <div className="window-actions flex items-center justify-end gap-1.5 w-[220px]" data-no-drag="true">
         <div className="relative" ref={popRef}>
           <button
             type="button"
+            ref={themeRef}
+            aria-expanded={themeOpen}
             onClick={() => setThemeOpen((v) => !v)}
             className="h-7 px-2.5 rounded-full border flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
             style={{
@@ -175,7 +198,9 @@ export function TopBar({
                   <button
                     key={t.id}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => {
+                      themeRef.current?.focus();
                       onThemeChange(t.id);
                       setThemeOpen(false);
                     }}
@@ -217,8 +242,17 @@ export function TopBar({
         {/* Quiet Elevation Action */}
         <button
           type="button"
-          onClick={() => {
-            if (!status?.isElevated) bridge.relaunchAdmin();
+          disabled={busy || elevating || !status || status.isElevated}
+          aria-label={status?.isElevated ? "管理员" : "以管理员身份重启"}
+          onClick={async () => {
+            setElevating(true);
+            try {
+              await bridge.relaunchAdmin();
+            } catch (err) {
+              reportError(err);
+            } finally {
+              setElevating(false);
+            }
           }}
           className="h-7 px-2 rounded-full flex items-center gap-1 text-[11.5px] transition-colors cursor-pointer"
           style={{
@@ -238,7 +272,7 @@ export function TopBar({
         >
           <button
             type="button"
-            onClick={() => bridge.windowMinimize()}
+            onClick={() => bridge.windowMinimize().catch(reportError)}
             className="w-7.5 h-7 rounded-md flex items-center justify-center transition-colors hover:bg-white/8 cursor-pointer"
             style={{ color: "var(--ink-secondary)" }}
             title="最小化"
@@ -247,7 +281,7 @@ export function TopBar({
           </button>
           <button
             type="button"
-            onClick={() => bridge.windowToggleMaximize()}
+            onClick={() => bridge.windowToggleMaximize().catch(reportError)}
             className="w-7.5 h-7 rounded-md flex items-center justify-center transition-colors hover:bg-white/8 cursor-pointer"
             style={{ color: "var(--ink-secondary)" }}
             title={maximized ? "还原" : "最大化"}
@@ -256,7 +290,8 @@ export function TopBar({
           </button>
           <button
             type="button"
-            onClick={() => bridge.windowClose()}
+            disabled={busy || elevating}
+            onClick={() => bridge.windowClose().catch(reportError)}
             className="w-7.5 h-7 rounded-md flex items-center justify-center transition-colors hover:bg-[#e5484d] hover:text-white cursor-pointer"
             style={{ color: "var(--ink-secondary)" }}
             title="关闭"

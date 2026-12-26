@@ -1,6 +1,10 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
+	<!-- Modified by OpenUninstall (2026), Apache-2.0. This console helper does not use WinForms. -->
 	<PropertyGroup>
 		<OutputType>Exe</OutputType>
+		<UseWindowsForms>false</UseWindowsForms>
+		<!-- Keep the x64 apphost but use the same runtimeTargets paths as Host and CLI. -->
+		<RuntimeIdentifier Condition="'$(Platform)' == 'x64'" />
 
 		<AssemblyTitle>Utility for discovering and uninstalling Windows Store apps (including pre-installed apps)</AssemblyTitle>
 

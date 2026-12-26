@@ -1,9 +1,12 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): keep localized boolean labels without WinForms check states.
 */
 
+#if !OPENUNINSTALL_HEADLESS
 using System.Windows.Forms;
+#endif
 using Klocman.Properties;
 using Klocman.Resources;
 
@@ -11,6 +14,7 @@ namespace Klocman.Extensions
 {
     public static class BooleanTools
     {
+#if !OPENUNINSTALL_HEADLESS
         /// <summary>
         ///     Convert CheckState value to bool.
         ///     CheckState.Checked returns true, everything else returns false.
@@ -48,6 +52,7 @@ namespace Klocman.Extensions
             return value == CheckState.Checked;
         }
 
+#endif
         /// <summary>
         ///     Convert boolean value to string contained in Localisation.Yes and Localisation.No resources. Can be localised.
         /// </summary>

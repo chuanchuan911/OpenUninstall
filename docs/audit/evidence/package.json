@@ -1,0 +1,86 @@
+{
+  "dlls": 76,
+  "entries": {
+    "OculusHelper": {
+      "dlls": 28,
+      "exe_sha256": "a9f94a3bae9f836f8b06c5b13e2226a7b02d0e2d580211e025c581e0b2dfdee3"
+    },
+    "OpenUninstall": {
+      "dlls": 72,
+      "exe_sha256": "85f7ebe7f923fb278c3112cf7b02b035ba641afa55cc30c95ae1f86d90b5d3bc",
+      "product_version": "2.0.1.0"
+    },
+    "SteamHelper": {
+      "dlls": 28,
+      "exe_sha256": "eb9fc9e7b1421502ee7236d8b5aaad189e4c4bc901bba33d083f061546d76ab4"
+    },
+    "StoreAppHelper": {
+      "dlls": 3,
+      "exe_sha256": "8a7960c01f258e57405171895167ae44f4e6cdd437cd8da12ad017f89147fd2b"
+    },
+    "oucli": {
+      "dlls": 66,
+      "exe_sha256": "d8f2fa5d3124b0bd0c34ebfec62f5cf33558ad3b01f3665144f1b425e1b65ae1",
+      "product_version": "2.0.1.0"
+    }
+  },
+  "errors": [],
+  "icon": {
+    "frames": [
+      {
+        "bytes": 968,
+        "sha256": "23443929a89b47c6094f1a55b3257ee7ce64db5999df460394b3a35c3c6e709b",
+        "size": 16
+      },
+      {
+        "bytes": 1727,
+        "sha256": "4abc77e878ba3c22ae7e4f9408dc0b6f96b055c4adf0bcb56dcd6db675d78f40",
+        "size": 24
+      },
+      {
+        "bytes": 2510,
+        "sha256": "2d9e17686a04d6913dda47de10a7c5d1eb828105f7067e6fbbb1d572859c63fa",
+        "size": 32
+      },
+      {
+        "bytes": 4639,
+        "sha256": "c1c9f887c522b38ac1b17df5608a459c934f6354daaf087c043654d632630a4c",
+        "size": 48
+      },
+      {
+        "bytes": 7235,
+        "sha256": "d53b6598f6299cf455de2354aca0f521df69edd920873c607d1df9681cbe46a8",
+        "size": 64
+      },
+      {
+        "bytes": 18760,
+        "sha256": "f41e2341779d0019cd8e932affec711d26cc5a0183e04072c8c6ea48dde05815",
+        "size": 128
+      },
+      {
+        "bytes": 45554,
+        "sha256": "e7033a7b6875051937ba0683da0bddfabb741f5b2c22a8e8b162d1db3da4fc37",
+        "size": 256
+      }
+    ],
+    "ico_sha256": "2168219273be3916246c2c53867bec2f5ab71eb0b23562ebac92b2e5aa74d6bf"
+  },
+  "notices": {
+    "changed": 0,
+    "expected": 19,
+    "missing": 0
+  },
+  "ok": true,
+  "package": {
+    "bytes": 31731211,
+    "content_sha256": "2119f9ed90893e84cd63e71956d2c053a767e910f9187ae3f6d4bffee90d7fc2",
+    "files": 121
+  },
+  "schema": "OpenUninstall.portable.v1",
+  "zip": {
+    "bytes": 9491889,
+    "files": 121,
+    "layout": "flat",
+    "sha256": "bd9779ae18b187bf10b400c4b19f9509e077253b0318d959ca828ebe7f1a7e31"
+  }
+}

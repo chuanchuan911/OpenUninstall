@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): require exact manifest identities, unambiguous library selection and safe install folders.
 */
 
 using System;
@@ -21,59 +22,52 @@ namespace SteamHelper
 
         public static SteamApplicationInfo FromAppManifest(FileInfo manifestFile, DirectoryInfo containingAppsDir)
         {
-            var m = Regex.Match(manifestFile.Name, @"appmanifest_(\d+)\.acf");
-            if (m.Success)
+            var m = Regex.Match(manifestFile.Name, @"\Aappmanifest_([1-9][0-9]*)\.acf\z", RegexOptions.IgnoreCase);
+            if (!m.Success || !int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ||
+                !string.Equals(manifestFile.DirectoryName, containingAppsDir.FullName, StringComparison.OrdinalIgnoreCase))
+                return null;
+            try
             {
-                var idStr = m.Groups[1].Value;
-                if (!string.IsNullOrEmpty(idStr))
-                {
-                    return FromParams(int.Parse(idStr, CultureInfo.InvariantCulture), manifestFile, containingAppsDir);
-                }
+                if ((manifestFile.Attributes & FileAttributes.ReparsePoint) != 0 || manifestFile.Length > 4 * 1024 * 1024)
+                    return null;
+                var lines = File.ReadAllLines(manifestFile.FullName);
+                if (GetManifestValue(lines, "appid") != m.Groups[1].Value) return null;
+                return FromParams(id, manifestFile, containingAppsDir, lines);
             }
-            return null;
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return null;
+            }
         }
 
         public static SteamApplicationInfo FromAppId(int appId)
         {
-            DirectoryInfo dir = null;
-            FileInfo manifestFile = null;
-            var appIdStr = appId.ToString("G");
-
-            foreach (var steamAppsLocation in SteamInstallation.Instance.SteamAppsLocations)
-            {
-                var result = Directory.GetFiles(steamAppsLocation, @"appmanifest_*.acf")
-                    .FirstOrDefault(x => appIdStr.Equals(Path.GetFileNameWithoutExtension(x).Substring(12), StringComparison.InvariantCulture));
-                if (!string.IsNullOrEmpty(result))
-                {
-                    manifestFile = new FileInfo(result);
-                    dir = new DirectoryInfo(steamAppsLocation);
-                    break;
-                }
-            }
-
-            if (dir == null)
-                throw new ArgumentException("Could not find Steam App with the ID " + appIdStr);
-
-            return FromParams(appId, manifestFile, dir);
+            var manifest = SteamInstallation.Instance.SteamAppsLocations
+                .Select(dir => new FileInfo(Path.Combine(dir, $"appmanifest_{appId}.acf")))
+                .Where(file => file.Exists).SingleOrDefault();
+            if (manifest != null && FromAppManifest(manifest, manifest.Directory) is { } app) return app;
+            throw new InvalidDataException("Steam app manifest missing or inconsistent.");
         }
 
-        private static SteamApplicationInfo FromParams(int appId, FileInfo manifestFile, DirectoryInfo containingAppsDir)
+        private static SteamApplicationInfo FromParams(int appId, FileInfo manifestFile, DirectoryInfo containingAppsDir, string[] manifestStrings)
         {
-            var appIdStr = appId.ToString("G");
+            var appIdStr = appId.ToString(CultureInfo.InvariantCulture);
             var output = new SteamApplicationInfo(appId);
             output.ManifestPath = manifestFile.FullName;
 
             //"C:\Steam\steam.exe" steam://uninstall/123
             output.UninstallString = $"\"{SteamInstallation.Instance.MainExecutableFilename}\" steam://uninstall/{appIdStr}";
 
-            var manifestStrings = File.ReadAllLines(output.ManifestPath);
             output.Name = GetManifestValue(manifestStrings, "name");
             output.SizeOnDisk = GetManifestValue(manifestStrings, "SizeOnDisk");
             var installDirName = GetManifestValue(manifestStrings, "installdir");
-            if (!string.IsNullOrEmpty(installDirName))
+            if (!string.IsNullOrWhiteSpace(installDirName) && installDirName == installDirName.Trim().TrimEnd('.') &&
+                installDirName.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
             {
                 var path = Path.Combine(Path.Combine(containingAppsDir.FullName, @"common"), installDirName);
-                if (Directory.Exists(path))
+                if (Directory.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0 &&
+                    (File.GetAttributes(Path.GetDirectoryName(path)) & FileAttributes.ReparsePoint) == 0)
                     output.InstallDirectory = path;
 
                 if (output.Name == null)
@@ -94,10 +88,17 @@ namespace SteamHelper
 
         public static string GetManifestValue(string[] manifestStrings, string keyName)
         {
-            var targetLine = manifestStrings
-                .FirstOrDefault(x => x.Contains($"\"{keyName.Trim().Trim('\"')}\"", StringComparison.InvariantCultureIgnoreCase));
-
-            return string.IsNullOrEmpty(targetLine) ? null : targetLine.Split('\"').Select(x => x.Trim()).LastOrDefault(x => x.Length > 0);
+            var key = "\"" + keyName + "\"";
+            string result = null;
+            foreach (var raw in manifestStrings)
+            {
+                var line = raw.Trim();
+                if (!line.StartsWith(key, StringComparison.OrdinalIgnoreCase)) continue;
+                var value = line.Substring(key.Length).Trim();
+                if (result != null || value.Length < 2 || value[0] != '"' || value[^1] != '"') return null;
+                result = value[1..^1];
+            }
+            return result;
         }
 
         public int AppId { get; }

@@ -1,4 +1,6 @@
 using System.Security.Principal;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Win32;
 using OpenUninstall.Core;
 using UninstallTools;
@@ -6,15 +8,52 @@ using Xunit;
 
 namespace OpenUninstall.Tests;
 
-public class CoreEngineTests
+public sealed class CoreEngineTests : IDisposable
 {
+    private readonly TestEnvironment _environment = new();
+
+    public void Dispose() => _environment.Dispose();
+
+    // 旧的手写快照有意原样验证一次。再显式补齐视图重试，避免只测到缺少 view。
+    private static void AddRegistryView(string file, bool addMissingRoot = false)
+    {
+        var snapshot = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        snapshot.Add("view", "Registry64");
+        if (addMissingRoot)
+            snapshot["keys"]!.AsArray().Insert(0, new JsonObject { ["relativePath"] = "", ["values"] = new JsonArray() });
+        File.WriteAllText(file, snapshot.ToJsonString());
+    }
+
+    private static System.Diagnostics.ProcessStartInfo JunctionCommand(string link, string target) =>
+        new(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            "/d /v:off /c mklink /J \"%OU_TEST_LINK%\" \"%OU_TEST_TARGET%\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            Environment = { ["OU_TEST_LINK"] = link, ["OU_TEST_TARGET"] = target }
+        };
+
+    private static void UnlinkJunctions(params string[] links)
+    {
+        foreach (var link in links)
+            if (Path.Exists(link))
+                Directory.Delete(link, recursive: false);
+    }
+
     [Fact]
     public void SafetyGate_BlocksCriticalPathsAndTraversals()
     {
         var sb = SafetyGate.SandboxDir;
         Assert.True(SafetyGate.CheckPath(Path.Combine(sb, "demo", "a.txt"), false).Allowed);
         Assert.False(SafetyGate.CheckPath(@"C:\Windows\System32\kernel32.dll", true).Allowed);
-        Assert.False(SafetyGate.CheckPath(sb + @"\..\..\..\..\..\..\..\..\Windows\System32", true).Allowed);
+        // 外层测试运行器也可能隔离 TEMP。至少保留原来的八次上跳，并校验实际越界目标。
+        var drive = Path.GetPathRoot(sb)!;
+        var depth = Path.GetRelativePath(drive, sb).Split('\\').Length;
+        var traversal = sb + string.Concat(Enumerable.Repeat(@"\..", Math.Max(8, depth))) + @"\Windows\System32";
+        Assert.Equal(Path.Combine(drive, @"Windows\System32"), Path.GetFullPath(traversal));
+        Assert.False(SafetyGate.CheckPath(traversal, true).Allowed);
         Assert.False(SafetyGate.CheckPath(sb + @"\..\escaped.txt", false).Allowed);
         Assert.False(SafetyGate.CheckPath("C:/Windows/System32/cmd.exe", true).Allowed);
         Assert.False(SafetyGate.CheckPath(@"\\?\C:\Windows\System32\cmd.exe", true).Allowed);
@@ -42,8 +81,7 @@ public class CoreEngineTests
     [Fact]
     public void RegBackup_LosslessRoundTripAllTypesAndUtf8()
     {
-        const string key = @"HKEY_CURRENT_USER\Software\OpenUninstall\tests\v2_regbak";
-        RegBackupService.DeleteKeyTree(key);
+        var key = _environment.RegistryRoot + @"\v2_regbak";
 
         using (var k = RegBackupService.CreateKey(key)!)
         {
@@ -88,7 +126,6 @@ public class CoreEngineTests
         }
         finally
         {
-            RegBackupService.DeleteKeyTree(key);
             if (File.Exists(bakFile)) File.Delete(bakFile);
         }
     }
@@ -104,7 +141,7 @@ public class CoreEngineTests
         var nested = Path.Combine(dir, "a", "中文目录");
         var fileInDir = Path.Combine(nested, "data.bin");
         var singleFile = Path.Combine(SafetyGate.SandboxDir, "v2_rb_single.lnk");
-        const string regKey = @"HKEY_CURRENT_USER\Software\OpenUninstall\tests\v2_rb_reg";
+        var regKey = _environment.RegistryRoot + @"\v2_rb_reg";
 
         try
         {
@@ -160,7 +197,6 @@ public class CoreEngineTests
             Environment.SetEnvironmentVariable("OU_TRASH_ROOT", origTrashEnv);
             RollbackTrashService.RemoveDirectorySafe(dir);
             if (File.Exists(singleFile)) File.Delete(singleFile);
-            RegBackupService.DeleteKeyTree(regKey);
             RollbackTrashService.RemoveDirectorySafe(testTrash);
         }
     }
@@ -196,8 +232,11 @@ public class CoreEngineTests
         Assert.False(SafetyGate.CheckRegistryKey(@"HKCU\Software\OpenUninstall\..\Microsoft", true).Allowed);
 
         // 纵深防御：底层 DeleteKeyTree 自身拒绝系统关键键
-        Assert.False(RegBackupService.DeleteKeyTree(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet", allowReal: true));
-        Assert.False(RegBackupService.DeleteKeyTree(@"HKEY_LOCAL_MACHINE\SOFTWARE\Classes", allowReal: true));
+        _environment.WithIsolatedMachineHive(() =>
+        {
+            Assert.False(RegBackupService.DeleteKeyTree(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet", allowReal: true));
+            Assert.False(RegBackupService.DeleteKeyTree(@"HKEY_LOCAL_MACHINE\SOFTWARE\Classes", allowReal: true));
+        });
     }
 
     [Fact]
@@ -208,16 +247,7 @@ public class CoreEngineTests
         Directory.CreateDirectory(testRoot);
         try
         {
-            if (Directory.Exists(juncPath))
-                RollbackTrashService.RemoveDirectorySafe(juncPath);
-
-            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{juncPath}\" \"C:\\Windows\"")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
+            var psi = JunctionCommand(juncPath, @"C:\Windows");
             using var p = System.Diagnostics.Process.Start(psi)!;
             p.WaitForExit(5000);
             Assert.Equal(0, p.ExitCode);
@@ -230,14 +260,24 @@ public class CoreEngineTests
             var vSandbox = SafetyGate.CheckPath(escapedTarget, allowReal: false);
             Assert.False(vSandbox.Allowed);
 
-            // 删除联接点本身只解绑不穿透
+            // 用系统接口先解绑指向 Windows 的联接点，删除入口只接触夹具内的真实联接点及其目标。
+            Directory.Delete(juncPath, recursive: false);
+            var outside = Path.Combine(Path.GetTempPath(), "Windows");
+            var marker = Path.Combine(Directory.CreateDirectory(Path.Combine(outside, "System32")).FullName, "sentinel");
+            File.WriteAllText(marker, "untouched");
+            using var link = System.Diagnostics.Process.Start(JunctionCommand(juncPath, outside))!;
+            Assert.True(link.WaitForExit(5000));
+            Assert.Equal(0, link.ExitCode);
+            Assert.True(SafetyGate.IsReparsePoint(juncPath));
             Assert.True(RollbackTrashService.RemoveDirectorySafe(juncPath));
             Assert.False(Directory.Exists(juncPath));
             Assert.True(Directory.Exists(@"C:\Windows\System32"));
+            Assert.Equal("untouched", File.ReadAllText(marker));
         }
         finally
         {
-            RollbackTrashService.RemoveDirectorySafe(testRoot);
+            UnlinkJunctions(juncPath);
+            Directory.Delete(testRoot, recursive: true);
         }
     }
 
@@ -333,11 +373,21 @@ public class CoreEngineTests
             };
             RollbackTrashService.SaveManifest(mfPath, mf);
 
+            // 保留 Windows 路径的预演拒绝，执行模式只提供新建的批次外、沙箱外文件。
+            var dry = RollbackTrashService.RestoreBatch(mfPath, apply: false, allowReal: false);
+            Assert.False(dry.Ok);
+            Assert.Equal(0, dry.Restored);
+            Assert.Equal(1, dry.Failed);
+            var outside = Path.Combine(Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "Windows")).FullName, "win.ini");
+            File.WriteAllText(outside, "untouched");
+            mf.Items[0].SavedPath = outside;
+            RollbackTrashService.SaveManifest(mfPath, mf);
             var res = RollbackTrashService.RestoreBatch(mfPath, apply: true, allowReal: false);
             Assert.False(res.Ok);
             Assert.Equal(0, res.Restored);
             Assert.Equal(1, res.Failed);
             Assert.False(File.Exists(destPath));
+            Assert.Equal("untouched", File.ReadAllText(outside));
         }
         finally
         {
@@ -417,11 +467,7 @@ public class CoreEngineTests
         {
             void MakeJunction(string link, string target)
             {
-                var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
-                {
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
+                var psi = JunctionCommand(link, target);
                 using var p = System.Diagnostics.Process.Start(psi)!;
                 p.WaitForExit(5000);
                 Assert.Equal(0, p.ExitCode);
@@ -437,9 +483,8 @@ public class CoreEngineTests
         }
         finally
         {
-            RollbackTrashService.RemoveDirectorySafe(hop1);
-            RollbackTrashService.RemoveDirectorySafe(hop2);
-            RollbackTrashService.RemoveDirectorySafe(testRoot);
+            UnlinkJunctions(hop1, hop2);
+            Directory.Delete(testRoot, recursive: true);
         }
     }
 
@@ -449,7 +494,8 @@ public class CoreEngineTests
         // 双反斜杠绕过拦截（防 .NET RegistryKey.FixupName 折叠后删掉 HKLM\SYSTEM）
         Assert.False(SafetyGate.CheckRegistryKey(@"HKEY_LOCAL_MACHINE\\SYSTEM\CurrentControlSet", true).Allowed);
         Assert.False(SafetyGate.CheckRegistryKey(@"HKEY_LOCAL_MACHINE\SOFTWARE\\Classes\\Interface\{11111111-2222-3333-4444-555555555555}", true).Allowed);
-        Assert.False(RegBackupService.DeleteKeyTree(@"HKEY_LOCAL_MACHINE\\SYSTEM\CurrentControlSet", allowReal: true));
+        _environment.WithIsolatedMachineHive(() =>
+            Assert.False(RegBackupService.DeleteKeyTree(@"HKEY_LOCAL_MACHINE\\SYSTEM\CurrentControlSet", allowReal: true)));
         Assert.False(SafetyGate.CheckRegistryValue(@"HKEY_LOCAL_MACHINE\\SYSTEM\CurrentControlSet", "TestVal", true).Allowed);
         Assert.False(SafetyGate.CheckRegistryValue(@"HKCU\Software\OpenUninstall\..\Microsoft", "TestVal", true).Allowed);
 
@@ -480,9 +526,8 @@ public class CoreEngineTests
     [Fact]
     public void RegBackup_LosslessRoundTripEmptyDefaultRegNoneMaxBitsAndSpecialKeyNames()
     {
-        const string key = @"HKEY_CURRENT_USER\Software\OpenUninstall\tests\v2_redteam_reg";
+        var key = _environment.RegistryRoot + @"\v2_redteam_reg";
         const string specialSub = @"Sub/With:Special*Chars?Name";
-        RegBackupService.DeleteKeyTree(key);
 
         using (var k = RegBackupService.CreateKey(key)!)
         {
@@ -528,7 +573,6 @@ public class CoreEngineTests
         }
         finally
         {
-            RegBackupService.DeleteKeyTree(key);
             if (File.Exists(bakFile)) File.Delete(bakFile);
         }
     }
@@ -536,22 +580,19 @@ public class CoreEngineTests
     [Fact]
     public void RegBackup_RestoreFailsClosedOnRelativePathEscapeAndInvalidSnapshot()
     {
-        const string rootKey = @"HKEY_CURRENT_USER\Software\OpenUninstall\tests\escape_base";
-        const string escapedKey = @"HKEY_CURRENT_USER\Software\OpenUninstall\tests\escape_base_evil";
+        var rootKey = _environment.RegistryRoot + @"\escape_base";
+        var escapedKey = rootKey + "_evil";
         var badRelFile = Path.Combine(SafetyGate.SandboxDir, "tests", "bad_rel.regbak.json");
         var badKindFile = Path.Combine(SafetyGate.SandboxDir, "tests", "bad_kind.regbak.json");
         Directory.CreateDirectory(Path.GetDirectoryName(badRelFile)!);
 
         try
         {
-            RegBackupService.DeleteKeyTree(rootKey);
-            RegBackupService.DeleteKeyTree(escapedKey);
-
             // 1. RelativePath 缺少前导反斜杠企图逃逸至兄弟键
-            File.WriteAllText(badRelFile, """
+            File.WriteAllText(badRelFile, $$"""
             {
               "format": 2,
-              "rootKey": "HKEY_CURRENT_USER\\Software\\OpenUninstall\\tests\\escape_base",
+              "rootKey": {{JsonSerializer.Serialize(rootKey)}},
               "keys": [
                 { "relativePath": "_evil", "values": [ { "name": "x", "kind": "String", "stringValue": "pwn" } ] }
               ]
@@ -560,12 +601,16 @@ public class CoreEngineTests
             var r1 = RegBackupService.RestoreBackup(badRelFile, apply: true, allowReal: false);
             Assert.False(r1.Ok);
             Assert.False(RegBackupService.KeyExists(escapedKey));
+            AddRegistryView(badRelFile, addMissingRoot: true);
+            Assert.False(RegBackupService.RestoreBackup(badRelFile, apply: true, allowReal: false).Ok);
+            Assert.False(RegBackupService.KeyExists(escapedKey));
+            Assert.False(RegBackupService.KeyExists(rootKey));
 
             // 2. 非法 Value Kind 必须写前整体失败（Fail-Closed，绝不半截落盘）
-            File.WriteAllText(badKindFile, """
+            File.WriteAllText(badKindFile, $$"""
             {
               "format": 2,
-              "rootKey": "HKEY_CURRENT_USER\\Software\\OpenUninstall\\tests\\escape_base",
+              "rootKey": {{JsonSerializer.Serialize(rootKey)}},
               "keys": [
                 { "relativePath": "", "values": [ { "name": "ok", "kind": "String", "stringValue": "a" } ] },
                 { "relativePath": "\\sub", "values": [ { "name": "bad", "kind": "Unknown", "stringValue": "b" } ] }
@@ -575,11 +620,12 @@ public class CoreEngineTests
             var r2 = RegBackupService.RestoreBackup(badKindFile, apply: true, allowReal: false);
             Assert.False(r2.Ok);
             Assert.False(RegBackupService.KeyExists(rootKey));
+            AddRegistryView(badKindFile);
+            Assert.False(RegBackupService.RestoreBackup(badKindFile, apply: true, allowReal: false).Ok);
+            Assert.False(RegBackupService.KeyExists(rootKey));
         }
         finally
         {
-            RegBackupService.DeleteKeyTree(rootKey);
-            RegBackupService.DeleteKeyTree(escapedKey);
             if (File.Exists(badRelFile)) File.Delete(badRelFile);
             if (File.Exists(badKindFile)) File.Delete(badKindFile);
         }
@@ -620,7 +666,7 @@ public class CoreEngineTests
                     new() { Kind = "file", OriginalPath = origFile, SavedPath = savedFile },
                     new() { Kind = "dir", OriginalPath = origDir, SavedPath = savedDir },
                     new() { Kind = "dir", OriginalPath = Path.Combine(testRoot, "self_batch"), SavedPath = batchDir },
-                    new() { Kind = "regValue", OriginalPath = @"HKCU\Software\OpenUninstall\tests\nullsnap", ValueName = "v", SavedRegValue = null },
+                    new() { Kind = "regValue", OriginalPath = $@"HKCU\{_environment.SandboxSubKey}\nullsnap", ValueName = "v", SavedRegValue = null },
                     new() { Kind = "unknownKind", OriginalPath = Path.Combine(testRoot, "x"), SavedPath = savedFile }
                 }
             };
@@ -725,6 +771,7 @@ public class CoreEngineTests
         var externalFile = Path.Combine(SafetyGate.SandboxDir, "external_fake.regbak.json");
         var restoreBlocked = await freshEngine.RestoreRecoveryAsync(externalFile, "regBackup", apply: false, allowReal: true);
         Assert.False(restoreBlocked.Ok);
+        Assert.False(restoreBlocked.Busy);
     }
 
     [Fact]
@@ -739,7 +786,7 @@ public class CoreEngineTests
         // 父进程立即退出但 Job 内仍有存活非浏览器子进程超时：必须明确返回 TimedOut=true, Completed=false
         var res = JobProcessRunner.RunAndWaitTree(
             Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-            "/c start /b ping -n 4 127.0.0.1 >nul",
+            $"/d /c start \"\" /b \"{Path.Combine(Environment.SystemDirectory, "ping.exe")}\" -n 4 127.0.0.1 >nul",
             TimeSpan.FromMilliseconds(500),
             allowElevation: false);
         Assert.True(res.Launched);
@@ -756,19 +803,15 @@ public class CoreEngineTests
         var regBakFile = Path.Combine(batchDir, "reg-2.regbak.json");
         var mfPath = Path.Combine(batchDir, "manifest.json");
         var targetLink = Path.Combine(testRoot, "target_link");
-        const string mismatchedReg = @"HKEY_CURRENT_USER\Software\OpenUninstall\tests\mismatch_actual";
+        var mismatchedReg = _environment.RegistryRoot + @"\mismatch_actual";
+        var claimedReg = _environment.RegistryRoot + @"\claimed_other";
 
         Directory.CreateDirectory(savedDir);
         File.WriteAllText(Path.Combine(savedDir, "evil.txt"), "payload");
         try
         {
-            RegBackupService.DeleteKeyTree(mismatchedReg);
-            // 目标路径本身是一个指向 C:\Windows 的联接点
-            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{targetLink}\" \"C:\\Windows\"")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
+            // 预演保留原始 Windows 叶联接点。执行阶段使用夹具内的沙箱外真实目录。
+            var psi = JunctionCommand(targetLink, @"C:\Windows");
             using (var p = System.Diagnostics.Process.Start(psi)!)
             {
                 p.WaitForExit(5000);
@@ -776,10 +819,10 @@ public class CoreEngineTests
             }
 
             // reg-2.regbak.json 里的 RootKey 与 manifest.json 声明的 OriginalPath 不一致
-            File.WriteAllText(regBakFile, """
+            File.WriteAllText(regBakFile, $$"""
             {
               "format": 2,
-              "rootKey": "HKEY_CURRENT_USER\\Software\\OpenUninstall\\tests\\mismatch_actual",
+              "rootKey": {{JsonSerializer.Serialize(mismatchedReg)}},
               "keys": [
                 { "relativePath": "", "values": [ { "name": "k", "kind": "String", "stringValue": "v" } ] }
               ]
@@ -794,22 +837,45 @@ public class CoreEngineTests
                 Items = new List<RollbackTrashService.ManifestEntry>
                 {
                     new() { Kind = "dir", OriginalPath = targetLink, SavedPath = savedDir },
-                    new() { Kind = "regKey", OriginalPath = @"HKEY_CURRENT_USER\Software\OpenUninstall\tests\claimed_other", SavedPath = regBakFile }
+                    new() { Kind = "regKey", OriginalPath = claimedReg, SavedPath = regBakFile }
                 }
             };
             RollbackTrashService.SaveManifest(mfPath, mf);
 
+            var dry = RollbackTrashService.RestoreBatch(mfPath, apply: false, allowReal: false);
+            Assert.False(dry.Ok);
+            Assert.Equal(0, dry.Restored);
+            Assert.Equal(2, dry.Failed);
+            Directory.Delete(targetLink, recursive: false);
+            var outside = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "Windows")).FullName;
+            using var link = System.Diagnostics.Process.Start(JunctionCommand(targetLink, outside))!;
+            Assert.True(link.WaitForExit(5000));
+            Assert.Equal(0, link.ExitCode);
             var res = RollbackTrashService.RestoreBatch(mfPath, apply: true, allowReal: false);
             Assert.False(res.Ok);
             Assert.Equal(0, res.Restored);
             Assert.Equal(2, res.Failed);
             Assert.False(RegBackupService.KeyExists(mismatchedReg));
+            Assert.False(RegBackupService.KeyExists(claimedReg));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(outside));
+            Assert.True(SafetyGate.IsReparsePoint(targetLink));
+
+            AddRegistryView(regBakFile);
+            Assert.Equal(mismatchedReg, RegBackupService.ReadBackupFile(regBakFile)!.RootKey);
+            RollbackTrashService.SaveManifest(mfPath, mf);
+            var mismatch = RollbackTrashService.RestoreBatch(mfPath, apply: true, allowReal: false);
+            Assert.False(mismatch.Ok);
+            Assert.Equal(0, mismatch.Restored);
+            Assert.Equal(2, mismatch.Failed);
+            Assert.False(RegBackupService.KeyExists(mismatchedReg));
+            Assert.False(RegBackupService.KeyExists(claimedReg));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(outside));
+            Assert.True(SafetyGate.IsReparsePoint(targetLink));
         }
         finally
         {
-            RegBackupService.DeleteKeyTree(mismatchedReg);
-            RollbackTrashService.RemoveDirectorySafe(targetLink);
-            RollbackTrashService.RemoveDirectorySafe(testRoot);
+            UnlinkJunctions(targetLink);
+            Directory.Delete(testRoot, recursive: true);
         }
     }
 
@@ -868,11 +934,7 @@ public class CoreEngineTests
         Directory.CreateDirectory(deepParent);
         try
         {
-            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{juncPath}\" \"C:\\Windows\\System32\"")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
+            var psi = JunctionCommand(juncPath, @"C:\Windows\System32");
             using (var p = System.Diagnostics.Process.Start(psi)!)
             {
                 p.WaitForExit(5000);
@@ -888,8 +950,8 @@ public class CoreEngineTests
         }
         finally
         {
-            RollbackTrashService.RemoveDirectorySafe(juncPath);
-            RollbackTrashService.RemoveDirectorySafe(baseRoot);
+            UnlinkJunctions(juncPath);
+            Directory.Delete(baseRoot, recursive: true);
         }
     }
 
@@ -938,34 +1000,37 @@ public class CoreEngineTests
         var badViewFile = Path.Combine(testRoot, "bad_view.regbak.json");
         var nullPayloadFile = Path.Combine(testRoot, "null_payload.regbak.json");
         var mfPath = Path.Combine(batchDir, "manifest.json");
-        const string regTarget = @"HKEY_CURRENT_USER\Software\OpenUninstall\tests\failclosed_snap_target";
+        var regTarget = _environment.RegistryRoot + @"\failclosed_snap_target";
 
         try
         {
-            RegBackupService.DeleteKeyTree(regTarget);
-
-            File.WriteAllText(emptyKeysFile, """
-            { "format": 2, "rootKey": "HKEY_CURRENT_USER\\Software\\OpenUninstall\\tests\\failclosed_snap_target", "keys": [] }
+            File.WriteAllText(emptyKeysFile, $$"""
+            { "format": 2, "rootKey": {{JsonSerializer.Serialize(regTarget)}}, "keys": [] }
             """);
             Assert.False(RegBackupService.RestoreBackup(emptyKeysFile, apply: true, allowReal: false).Ok);
+            AddRegistryView(emptyKeysFile);
+            Assert.False(RegBackupService.RestoreBackup(emptyKeysFile, apply: true, allowReal: false).Ok);
 
-            File.WriteAllText(badViewFile, """
+            File.WriteAllText(badViewFile, $$"""
             {
               "format": 2,
-              "rootKey": "HKEY_CURRENT_USER\\Software\\OpenUninstall\\tests\\failclosed_snap_target",
+              "rootKey": {{JsonSerializer.Serialize(regTarget)}},
               "view": "Registry999",
               "keys": [ { "relativePath": "", "values": [] } ]
             }
             """);
             Assert.False(RegBackupService.RestoreBackup(badViewFile, apply: true, allowReal: false).Ok);
 
-            File.WriteAllText(nullPayloadFile, """
+            File.WriteAllText(nullPayloadFile, $$"""
             {
               "format": 2,
-              "rootKey": "HKEY_CURRENT_USER\\Software\\OpenUninstall\\tests\\failclosed_snap_target",
+              "rootKey": {{JsonSerializer.Serialize(regTarget)}},
               "keys": [ { "relativePath": "", "values": [ { "name": "s", "kind": "String", "stringValue": null } ] } ]
             }
             """);
+            Assert.False(RegBackupService.RestoreBackup(nullPayloadFile, apply: true, allowReal: false).Ok);
+            Assert.False(RegBackupService.KeyExists(regTarget));
+            AddRegistryView(nullPayloadFile);
             Assert.False(RegBackupService.RestoreBackup(nullPayloadFile, apply: true, allowReal: false).Ok);
             Assert.False(RegBackupService.KeyExists(regTarget));
 
@@ -1005,7 +1070,6 @@ public class CoreEngineTests
         }
         finally
         {
-            RegBackupService.DeleteKeyTree(regTarget);
             RollbackTrashService.RemoveDirectorySafe(testRoot);
         }
     }
@@ -1177,13 +1241,7 @@ public class CoreEngineTests
         {
             bool TryMakeJunction(string link, string target)
             {
-                var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
-                {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
+                var psi = JunctionCommand(link, target);
                 using var p = System.Diagnostics.Process.Start(psi)!;
                 p.WaitForExit(5000);
                 return p.ExitCode == 0;
@@ -1194,11 +1252,11 @@ public class CoreEngineTests
                 Assert.True(TryMakeJunction(link, target), $"mklink /J failed for {link} -> {target}");
             }
 
-            string GetSystemVolumeGuidPrefix()
+            string GetVolumeGuidPrefix(string drive)
             {
                 try
                 {
-                    var psi = new System.Diagnostics.ProcessStartInfo("mountvol.exe", @"C:\ /L")
+                    var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "mountvol.exe"), drive + " /L")
                     {
                         UseShellExecute = false,
                         CreateNoWindow = true,
@@ -1224,12 +1282,12 @@ public class CoreEngineTests
             Assert.True(SafetyGate.IsUnsafeOrNonDosLinkTarget(@"C:relative\dir"));
             Assert.False(SafetyGate.IsUnsafeOrNonDosLinkTarget(@"C:\Temp\SafeDir"));
 
-            var volPrefix = GetSystemVolumeGuidPrefix();
+            var volPrefix = GetVolumeGuidPrefix(@"C:\");
             MakeJunction(loopA, loopB);
             MakeJunction(loopB, loopA);
-            MakeJunction(danglingWin, @"C:\Windows\NonExistentRedTeamDir_" + Guid.NewGuid().ToString("N")[..8]);
+            MakeJunction(danglingWin, @"C:\Windows\NonExistentRedTeamDir_" + Guid.NewGuid().ToString("N"));
             var hasGlobWin = TryMakeJunction(globWin, @"\\?\GLOBALROOT\Device\HarddiskVolume1\Windows");
-            var hasVolWin = TryMakeJunction(volWinNonEx, volPrefix + @"Windows\NonExistentVolDir_" + Guid.NewGuid().ToString("N")[..8]);
+            var hasVolWin = TryMakeJunction(volWinNonEx, volPrefix + @"Windows\NonExistentVolDir_" + Guid.NewGuid().ToString("N"));
             var hasHopToVol = hasVolWin && TryMakeJunction(hopToVol, volWinNonEx);
             MakeJunction(batchLoopA, batchLoopB);
             MakeJunction(batchLoopB, batchLoopA);
@@ -1287,22 +1345,29 @@ public class CoreEngineTests
             };
             RollbackTrashService.SaveManifest(mfPath, mf);
 
+            var dry = RollbackTrashService.RestoreBatch(mfPath, apply: false, allowReal: false);
+            Assert.False(dry.Ok);
+            Assert.Equal(0, dry.Restored);
+            Assert.Equal(mfItems.Count, dry.Failed);
+
+            // 执行时仍经卷 GUID 悬空联接点越出沙箱，但即使错误放行也只会写到本例 TEMP。
+            var outside = Path.Combine(Path.GetTempPath(), "Windows", "NonExistentVolDir_" + Guid.NewGuid().ToString("N"));
+            if (hasVolWin)
+            {
+                Directory.Delete(volWinNonEx, recursive: false);
+                var drive = Path.GetPathRoot(outside)!;
+                MakeJunction(volWinNonEx, GetVolumeGuidPrefix(drive) + Path.GetRelativePath(drive, outside));
+            }
             var res = RollbackTrashService.RestoreBatch(mfPath, apply: true, allowReal: false);
             Assert.False(res.Ok);
             Assert.Equal(0, res.Restored);
             Assert.Equal(mfItems.Count, res.Failed);
+            Assert.False(Directory.Exists(outside));
         }
         finally
         {
-            RollbackTrashService.RemoveDirectorySafe(hopToVol);
-            RollbackTrashService.RemoveDirectorySafe(volWinNonEx);
-            RollbackTrashService.RemoveDirectorySafe(globWin);
-            RollbackTrashService.RemoveDirectorySafe(loopA);
-            RollbackTrashService.RemoveDirectorySafe(loopB);
-            RollbackTrashService.RemoveDirectorySafe(danglingWin);
-            RollbackTrashService.RemoveDirectorySafe(batchLoopA);
-            RollbackTrashService.RemoveDirectorySafe(batchLoopB);
-            RollbackTrashService.RemoveDirectorySafe(testRoot);
+            UnlinkJunctions(hopToVol, volWinNonEx, globWin, loopA, loopB, danglingWin, batchLoopA, batchLoopB);
+            Directory.Delete(testRoot, recursive: true);
         }
     }
 
@@ -1435,13 +1500,12 @@ public class CoreEngineTests
     [Fact]
     public void RegBackup_PersistsAndRestoresExplicitRegistry32AndRegistry64Views()
     {
-        var suffix = Guid.NewGuid().ToString("N")[..8];
-        var sandboxKey32 = $@"HKEY_CURRENT_USER\Software\OpenUninstall\tests\view32_{suffix}";
-        var sandboxKey64 = $@"HKEY_CURRENT_USER\Software\OpenUninstall\tests\view64_{suffix}";
-        var clsid32 = $@"HKEY_CURRENT_USER\Software\Classes\CLSID\{{{Guid.NewGuid():D}}}";
-        var clsid64 = $@"HKEY_CURRENT_USER\Software\Classes\CLSID\{{{Guid.NewGuid():D}}}";
+        var sandboxKey32 = _environment.RegistryRoot + @"\view32";
+        var sandboxKey64 = _environment.RegistryRoot + @"\view64";
+        var clsid32 = _environment.ReserveClsid(RegistryView.Registry32);
+        var clsid64 = _environment.ReserveClsid(RegistryView.Registry64);
 
-        var testDir = Path.Combine(SafetyGate.SandboxDir, "regview_" + suffix);
+        var testDir = Path.Combine(SafetyGate.SandboxDir, "regview");
         var bak32 = Path.Combine(testDir, "v32.regbak.json");
         var bak64 = Path.Combine(testDir, "v64.regbak.json");
         var bakClsid32 = Path.Combine(testDir, "clsid32.regbak.json");
@@ -1533,10 +1597,6 @@ public class CoreEngineTests
         }
         finally
         {
-            RegBackupService.DeleteKeyTree(sandboxKey32, allowReal: false, RegistryView.Registry32);
-            RegBackupService.DeleteKeyTree(sandboxKey64, allowReal: false, RegistryView.Registry64);
-            RegBackupService.DeleteKeyTree(clsid32, allowReal: true, RegistryView.Registry32);
-            RegBackupService.DeleteKeyTree(clsid64, allowReal: true, RegistryView.Registry64);
             RollbackTrashService.RemoveDirectorySafe(testDir);
         }
     }
@@ -1561,11 +1621,7 @@ public class CoreEngineTests
         try
         {
             Assert.Equal(SafetyGate.ReparseKind.None, SafetyGate.GetReparseKind(realDir));
-            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{juncDir}\" \"{realDir}\"")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
+            var psi = JunctionCommand(juncDir, realDir);
             using (var p = System.Diagnostics.Process.Start(psi)!)
             {
                 p.WaitForExit(5000);
@@ -1577,7 +1633,7 @@ public class CoreEngineTests
         }
         finally
         {
-            RollbackTrashService.RemoveDirectorySafe(juncDir);
+            UnlinkJunctions(juncDir);
             RollbackTrashService.RemoveDirectorySafe(testRoot);
         }
 
@@ -1642,22 +1698,15 @@ public class CoreEngineTests
     public void RegBackup_DetectsAmbiguousHkcrMergedKeys()
     {
         // 非 HKCR 路径永远不误判为歧义合并键
-        Assert.False(RegBackupService.IsAmbiguousHkcrMergedKey(@"HKEY_CURRENT_USER\Software\OpenUninstall\tests\demo"));
+        Assert.False(RegBackupService.IsAmbiguousHkcrMergedKey(_environment.RegistryRoot + @"\demo"));
         Assert.False(RegBackupService.IsAmbiguousHkcrMergedKey(@"HKEY_LOCAL_MACHINE\SOFTWARE\Classes\.txt"));
 
         // 仅存在于单侧 HKCU\Software\Classes 的测试键不应误判为歧义
-        var uniqueProg = "OpenUninstall.RedTeam.SingleSide." + Guid.NewGuid().ToString("N")[..8];
+        var uniqueProg = _environment.ReserveProgId();
         var cuKey = $@"HKEY_CURRENT_USER\SOFTWARE\Classes\{uniqueProg}";
-        try
-        {
-            using (var k = RegBackupService.CreateKey(cuKey)!)
-                k.SetValue("", "ok");
-            Assert.False(RegBackupService.IsAmbiguousHkcrMergedKey($@"HKEY_CLASSES_ROOT\{uniqueProg}"));
-        }
-        finally
-        {
-            RegBackupService.DeleteKeyTree(cuKey, allowReal: true);
-        }
+        using (var k = RegBackupService.CreateKey(cuKey)!)
+            k.SetValue("", "ok");
+        Assert.False(RegBackupService.IsAmbiguousHkcrMergedKey($@"HKEY_CLASSES_ROOT\{uniqueProg}"));
     }
 
     [Fact]
@@ -1767,11 +1816,7 @@ public class CoreEngineTests
         Directory.CreateDirectory(victimNested);
         try
         {
-            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{juncDir}\" \"{victimOutside}\"")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
+            var psi = JunctionCommand(juncDir, victimOutside);
             using (var p = System.Diagnostics.Process.Start(psi)!)
             {
                 p.WaitForExit(5000);
@@ -1808,7 +1853,7 @@ public class CoreEngineTests
         }
         finally
         {
-            RollbackTrashService.RemoveDirectorySafe(juncDir);
+            UnlinkJunctions(juncDir);
             RollbackTrashService.RemoveDirectorySafe(root);
         }
     }

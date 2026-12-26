@@ -2,6 +2,7 @@
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
     Modified by OpenUninstall (2026): thread-safe cache access and atomic temporary-file Save() to prevent InfoCache.xml corruption.
+    Modified by OpenUninstall (2026): do not delete a file when reading a corrupt or inaccessible cache.
 */
 
 using System;
@@ -99,7 +100,6 @@ namespace UninstallTools.Factory
                 {
                     System.Diagnostics.Trace.WriteLine($@"Failed to load cache from {Filename} - {e}");
                     Cache.Clear();
-                    try { File.Delete(Filename); } catch { }
                 }
             }
         }

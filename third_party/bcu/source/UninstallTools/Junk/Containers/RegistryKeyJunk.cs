@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): preserve registry key identity and reject ambiguous names before access.
 */
 
 using System;
@@ -13,14 +14,17 @@ namespace UninstallTools.Junk.Containers
     public class RegistryKeyJunk : JunkResultBase
     {
         public string FullRegKeyPath { get; }
+        // Captured by ComScanner before it publishes a candidate. A missing
+        // different server is not evidence for removing the same registration.
+        public string ExpectedComServer { get; init; }
 
         public RegistryKey OpenRegKey(bool writable = false)
         {
             return RegistryTools.OpenRegistryKey(FullRegKeyPath, writable);
         }
 
-        public string RegKeyParentPath => Path.GetDirectoryName(FullRegKeyPath);
-        public string RegKeyName => Path.GetFileName(FullRegKeyPath);
+        public string RegKeyParentPath => FullRegKeyPath[..FullRegKeyPath.LastIndexOf('\\')];
+        public string RegKeyName => FullRegKeyPath[(FullRegKeyPath.LastIndexOf('\\') + 1)..];
 
         public bool RegKeyExists()
         {
@@ -33,7 +37,10 @@ namespace UninstallTools.Junk.Containers
             if (string.IsNullOrEmpty(fullRegKeyPath))
                 throw new ArgumentException(@"Argument is null or empty", nameof(fullRegKeyPath));
 
-            FullRegKeyPath = fullRegKeyPath.TrimEnd('\\', '/', ' ');
+            var path = fullRegKeyPath.TrimEnd('\\');
+            if (path.LastIndexOf('\\') <= 0 || path.Contains('\0') || path.Contains('/'))
+                throw new ArgumentException("Invalid registry path", nameof(fullRegKeyPath));
+            FullRegKeyPath = path;
         }
 
         public override void Backup(string backupDirectory)

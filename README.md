@@ -1,112 +1,78 @@
-# OpenUninstall v2
+# OpenUninstall 2.0.1
 
 [![CI](https://github.com/chuanchuan911/OpenUninstall/actions/workflows/ci.yml/badge.svg)](https://github.com/chuanchuan911/OpenUninstall/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![BCU Engine: Apache-2.0](https://img.shields.io/badge/Engine-BCUninstaller%206.3%20(Apache--2.0)-green.svg)](third_party/bcu/Licence.txt)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6.svg)](#快速构建与验证)
 
-**一款现代、极速且以防误删/防蓝屏为第一原则的 Windows 批量卸载与深度残留清理工具。**
-底层复用成熟的开源卸载内核 **Bulk Crap Uninstaller (BCUninstaller v6.3, Apache-2.0)**，在其之上构建了 **OpenUninstall 纵深安全闸门（Fail-Closed `SafetyGate`）**、**全类型无损注册表备份与批次回收站一键回滚引擎**，以及 **C# .NET 8 WPF + WebView2 + React 19 多主题现代桌面界面**。
+OpenUninstall 是 Windows x64 的批量卸载与残留清理工具。桌面版和命令行共用基于 Bulk Crap Uninstaller 6.3 的引擎。你可以先检查卸载计划，再决定是否执行、清理哪些残留，以及是否从本地记录还原。
 
-> **Modern, fast, safety-first Windows bulk uninstaller & leftover cleaner.**
-> Powered by vendored **Bulk Crap Uninstaller v6.3 (Apache-2.0)** for multi-source discovery & deep residue scanning, wrapped in a Fail-Closed anti-BSOD `SafetyGate`, lossless registry snapshots + manifest-backed rollback trash, Win32 Job Object process-tree tracking, and a minimalist multi-theme WebView2 desktop UI.
+> **下载前请注意**　`main` 已包含本轮复审修复，版本号仍为 2.0.1。原有 [v2.0.1 Release](https://github.com/chuanchuan911/OpenUninstall/releases/tag/v2.0.1) 不包含这些修复。要试用修订版，请从 [GitHub Actions](https://github.com/chuanchuan911/OpenUninstall/actions/workflows/ci.yml?query=branch%3Amain) 选择对应提交的成功运行，在 Artifacts 中下载 `OpenUninstall-win-x64-portable`，再解压其中的 ZIP。测试包未签名，保留 14 天。也可以按下文从源码构建。
 
----
+[复审结论](FINAL-WALKTHROUGH.md) · [安全边界](SECURITY.md) · [本地测试记录](TEST-REPORT.md)
 
-## 核心特性
+## 启动与使用
 
-### 1. 强力多源引擎 + 极速冷启动
-- **全来源程序识别**：覆盖 Win32 注册表（MSI / WiX Burn / NSIS / Inno Setup / Squirrel / InstallShield）、Microsoft Store (UWP / MSIX)、Steam、Scoop、Chocolatey、Oculus 及开机启动项。
-- **热路径性能优化**：对 BCU 扫描管线进行有界 NSIS 头尾二进制特征检测、并行商店与工厂扫描、防重解析点有界目录体积估算，并与 WebView2 初始化并行预热，260+ 程序冷启动扫描压缩至数秒级。
-- **Win32 Job Object + UAC 跨提权进程树追踪**：解决 NSIS (`Au_.exe`) / Inno Setup (`_isetup`) 父进程提前退出导致的残留误扫竞态；自动忽略卸载器弹出的浏览器反馈页；遇到 `ERROR_ELEVATION_REQUIRED (740)` 自动回退 UAC 并结合进程创建时间戳追踪子孙进程树（防 PID 复用挂死）。
+在 Windows 10/11 x64 上准备 **.NET 8 Desktop Runtime（x64）**。桌面界面还需要 **Microsoft Edge WebView2 Runtime**。便携包依赖系统安装的共享运行时。请将整个包解压至可信的本地目录，保留辅助程序、DLL、`runtimes` 和 `wwwroot` 等文件，运行 `OpenUninstall.exe`。仅在确有需要时使用「提权」，更换账户会影响可见的应用和恢复记录。
 
-### 2. Fail-Closed 纵深防误删 / 防蓝屏体系
-- **核心红线永久拒绝（`SafetyGate`）**：
-  - **防蓝屏与系统损坏**：永久阻断 Windows 服务（`ServiceEntry` / `HKLM\SYSTEM`）、内核驱动文件（`.sys`）及包含 `.sys` 的目录、系统引导/EFI/分页文件、`Windows` / `Program Files` / `WindowsApps` / `Windows Defender` / `EdgeWebView` / `Package Cache`、以及任意用户（含 `Default` 与跨账户提权场景下其他用户）受保护容器与重定向 `SpecialFolder`。
-  - **防注册表破坏**：永久阻断 `SAM`/`SECURITY`/`SYSTEM`/`HARDWARE`/`BCD`、MSI 数据库（`Installer` / `Classes\Installer`）、COM `Interface` / `ShellEx` / `PersistentHandler`、可执行关联子树（`exefile`/`.exe`/`lnkfile`/`batfile`/`msifile` 等）、Explorer 右键菜单容器（`*\shell`、`Directory\shell`、`Directory\Background\shell` 等）、一级硬件/系统厂商共享根键，并严格对齐 32/64 位 `Wow6432Node` 与 `HKEY_USERS\<SID>` 别名。
-  - **防符号链接与命名空间逃逸**：拒绝 `\\.\` / `\??\` / UNC / ADS / 相对路径 / 8.3 短名与尾随点号绕过；支持 >260 字符扩展路径，逐跳解析多跳 NTFS 联接点与重解析点，对循环链接、悬空 `Volume{GUID}` / `GLOBALROOT` 目标及无权限枚举目录严格 Fail-Closed。
-  - **高危组件与危险命令行护栏**：自动识别硬件驱动、系统隐藏组件（`SystemComponent` / `Windows\SystemApps`）与核心运行库，强制禁用静默卸载并要求显式确认；彻底接管 `SimpleDelete` 与含删除/编码混淆的 `cmd.exe`/`powershell.exe` 命令，改走安全可回滚回收站。
-- **全类型无损注册表快照（`.regbak.json`）**：卸载与清理前自动完整保存 `REG_SZ` / `REG_EXPAND_SZ` / `REG_MULTI_SZ` / 无符号 `DWORD` / `QWORD` / `REG_BINARY` / `REG_NONE`、空默认值与 32/64 位视图；遇未知类型或无权限子项 Fail-Closed 中止删除。
-- **独立批次回收站与无覆写回滚（`manifest.json`）**：
-  - 同盘原子移动优先，同盘遇文件锁定直接中止、绝不退化为复制+半毁目录；仅真实跨卷才启用无跟随复制+清理。
-  - 在「恢复中心」支持先预演校验（Dry-Run）再一键还原，自动检测目标路径冲突，绝不覆写重装后新产生的文件。
+1. **查找应用。** 在「应用」搜索名称、发布商或路径。点应用查看详情，勾选多项可建立队列。Shift 连选和「全选普通项」会跳过高危项和 Oculus。详情显示的证书主体未经文件签名验证。
+2. **核对计划。** 选择「查看卸载计划」或「标准卸载」，逐项核对目标、命令、备份范围和权限。若显示「回收站接管」，先检查安装目录里的个人文件，点「开始卸载」就可能移走整个目录。初始设置优先请求静默卸载，实际方式以各项计划为准。高危项须单独确认，受保护项可能无法操作。
+3. **检查结果。** 桌面版默认对符合条件的已卸载项扫描残留，清理要另行确认。「停止等待 / 跳过」不会终止已启动的卸载器。遇到超时、来源读取失败或结果不明，先核实程序状态。提示需要重启时，重启后再检查。
+4. **复核残留。** 可在卸载结果中选择，或到「深度残留」按名称另扫。**整目录、整个注册表键和启动项须手选**。卸载后仅部分高置信文件和注册表值可能预选，按名称另扫不预选。先检查目录里的文档、存档和共享配置。存在受保护或未选的子候选项时，父项可能被拦截。
+5. **需要还原时**，进入「恢复」，找到相应批次或注册表备份，点「预演」，检查冲突后再点「还原」并确认。还原仅覆盖记录中的项目。厂商卸载器删除的应用文件通常需要重新安装才能找回。
 
-### 3. 现代极简双栏桌面界面
-- **顶部胶囊分段导航 + 宽阔双栏主从工作台**：单选展示应用详情、数字签名验证态（Authenticode）、安装位置（Win32 `SHOpenFolderAndSelectItems` 精准定位，兼容空格/逗号/中文路径）与注册表/静默命令一键复制；多选（支持 `Shift` 范围选择）平滑切换为批量卸载舞台。
-- **4 套专业低疲劳主题**（实时同步 Windows 11 原生 DWM 深浅标题栏与圆角）：
-  - **墨玉黑曜** (`Obsidian`)
-  - **素纸暖白** (`Paper`)
-  - **北欧雾蓝** (`Nordic`)
-  - **松烟黛绿** (`Forest`)
+「设置」可切换四套主题、调整静默与扫描偏好、打开回收站、备份和日志目录。默认数据目录为 `%LOCALAPPDATA%\OpenUninstall`。移入批次回收站的文件仍占用空间，清除备份会影响恢复。卸载前请另行备份重要数据，详见 [安全与恢复说明](SECURITY.md)。
 
----
+### 默认扫描范围
 
-## 目录结构
+- 查询 Win32 卸载注册表、当前用户 Microsoft Store、Steam、Scoop、Chocolatey 和 Oculus 的本地信息。启动项作为关联信息或残留候选出现。Steam 通过客户端交互卸载，Oculus 仅供查看，请在 Meta Quest 官方客户端管理。
+- 默认隐藏系统组件和更新条目。「应用」中的「系统组件」可显示已发现的相关条目。Windows 功能和更新的专用扫描器保持关闭。额外查找未注册便携软件需在「设置」开启。
+- 可识别的来源受权限、辅助程序和本地安装布局影响。有来源读取不完整时，仍可查看已发现的应用，但会暂停相应来源的卸载、所有整目录回收和残留清理。请检查提示并刷新列表。列表缺项不能证明应用已卸载，扫描无结果也不能证明没有残留。
 
-```text
-src/
-  OpenUninstall.Core/     # 核心编排、SafetyGate、JobProcessRunner、RegBackupService、RollbackTrashService、IconCacheService
-  OpenUninstall.Host/     # .NET 8 WPF + WebView2 无边框单进程宿主、虚拟主机图标流式缓存与 JSON-RPC 桥
-  OpenUninstall.Cli/      # 命令行工具 oucli.exe（默认 Dry-Run，需显式 --apply --allow-real）
-  OpenUninstall.Tests/    # xUnit 核心与红队安全回归测试套件（31 项测试）
-web/                      # React 19 + TypeScript + Tailwind CSS v4 多主题桌面前端
-third_party/bcu/          # 完整内置的 Bulk Crap Uninstaller v6.3 (Apache-2.0) 源码与合规修改标注
-tools/
-  build.mjs               # 一键全量构建与便携版打包脚本（支持 OU_SIGN_THUMBPRINT 可选签名）
-  test-e2e.mjs            # 真实 Unicode NSIS 两轮端到端闭环验证脚本
-  fixture-nsis/           # E2E 测试用 NSIS 夹具脚本
-.github/workflows/        # GitHub Actions CI 自动构建测试与 Tag 自动发布工作流
+## 命令行
+
+在解压目录打开 PowerShell。以下示例只查询或预演，`Example App` 代表要核对的完整应用名。扫描和预演仍可能生成缓存或日志。
+
+```powershell
+.\oucli.exe help
+.\oucli.exe version
+.\oucli.exe list --search "Example" --json
+.\oucli.exe uninstall --target "Example App" --interactive --json
+.\oucli.exe residue --target "Example App" --json | ConvertFrom-Json | Select-Object -ExpandProperty items
+.\oucli.exe clean --target "Example App" --json
+.\oucli.exe history --json | ConvertFrom-Json | Select-Object -ExpandProperty items
 ```
 
----
+- `list --search` 匹配名称或发布商，`--verbose` 将扫描进度写到标准错误。`uninstall` 每次指定一个完整名称或 `--id`。同名时用 `list` 返回的唯一 ID，也可同时传名称和 ID 相互核对。默认请求静默，`--silent` 与 `--interactive` 互斥。高危目标另需 `--force-critical --interactive`，仍受计划限制。CLI 卸载后需单独扫描残留。
+- `clean` 每次按名称重新扫描。省略 `--select` 时只取默认勾选且允许处理的项，本版按名称扫描默认选中零项。可重复传 `--select`，只采用本次扫描中唯一匹配且允许处理的文件、目录或注册表键。请原样使用结果中的 `path`，不支持通配符、相对路径、单独的注册表值或启动项。任何选择冲突都会阻止提交。
+- `restore --in` 使用 `history` 返回的完整 `filePath`，仅接受当前回收站中的 `manifest.json` 或备份目录中的 `*.regbak.json`。预演真实位置时单独加 `--allow-real`，否则可能因目标在沙箱外而被拒绝。
+
+```powershell
+# 逐项粘贴前面已核对的路径，两条命令都不带 --apply
+$path = Read-Host "residue 返回的完整 path"
+.\oucli.exe clean --target "Example App" --select $path --json
+$record = Read-Host "history 返回的完整 filePath"
+.\oucli.exe restore --in $record --allow-real --json
+```
+
+**真实卸载、清理或还原都需同时传入 `--apply --allow-real`。** 仅加 `--apply` 会被拒绝。CLI 各次调用独立，执行时不会沿用上次预演的确认，务必重新核对参数。自动化脚本请同时检查退出码和 JSON 结果，特别留意 `pendingReboot`、失败或拦截的条目。
 
 ## 快速构建与验证
 
-环境要求：Windows 10/11 x64、`.NET 8 SDK`、`Node.js 22+`、`pnpm 11+`（可选：NSIS `makensis.exe` 用于运行端到端测试）。
+在 Windows x64 上准备 .NET 8 SDK、Node.js 24 和 pnpm 11.22.0，与仓库工作流配置对齐。从源码根目录执行下列命令，还原依赖可能需要联网。
 
 ```powershell
-# 1. 一键全量构建（BCU Helpers + React 前端 + Host/CLI）并输出便携包至 dist/OpenUninstall
 node tools/build.mjs
-
-# （可选）使用本地代码签名证书 SHA-1 指纹对便携包签名
-# $env:OU_SIGN_THUMBPRINT = "<YOUR_CERT_SHA1>"; node tools/build.mjs
-
-# 2. 运行全部核心与安全红队单元测试（31/31）
-dotnet test src/OpenUninstall.Tests/OpenUninstall.Tests.csproj -c Release -p:Platform=x64
-
-# 3. 运行真实 NSIS 两轮端到端闭环验证（安装 → 识别 → 拦截 → 备份 → JobObject 静默卸载 → 扫残留 → 回收站 → 无损回滚）
-node tools/test-e2e.mjs
-
-# 4. 启动现代桌面版
-.\dist\OpenUninstall\OpenUninstall.exe
 ```
 
-### CLI 用法示例 (`oucli.exe`)
+构建脚本生成 `dist/OpenUninstall/` 目录，包含 WPF + WebView2 桌面宿主、React 19 界面、CLI、共享引擎、三个辅助程序及相关依赖。默认跳过 Authenticode 签名。可选的本地签名仅针对 `OpenUninstall.exe` 和 `oucli.exe`。构建本身不会运行整套测试、生成发布 ZIP 或发布到 GitHub。
+
+本地验包另需 PowerShell 7、Python 3 和 NSIS 3。下列命令会创建 ZIP、核对包内容和解压结果，并在解压副本上**真实安装、卸载测试夹具**，会写入当前用户的注册表及本地文件。请在独立测试环境运行。分项测试、工具配置和签名方式见源码中的 [贡献指南](CONTRIBUTING.md)。
 
 ```powershell
-# 列出已安装程序（支持 JSON 输出）
-.\dist\OpenUninstall\oucli.exe list --search "Example" --json
-
-# 预演卸载（默认 Dry-Run，不会产生任何修改）
-.\dist\OpenUninstall\oucli.exe uninstall --target "Example App"
-
-# 执行真实静默卸载（必须显式 --apply --allow-real）
-.\dist\OpenUninstall\oucli.exe uninstall --target "Example App" --apply --allow-real --silent
-
-# 扫描残留与回滚恢复
-.\dist\OpenUninstall\oucli.exe residue --target "Example App"
-.\dist\OpenUninstall\oucli.exe history
-.\dist\OpenUninstall\oucli.exe restore --in "<manifest.json 或 *.regbak.json>" --apply --allow-real
+pwsh -File .github/scripts/Test-PortablePackage.ps1 -Local
 ```
-
----
-
-## 安全与参与贡献
-
-- 安全架构、红队防御边界与漏洞反馈流程请见 [SECURITY.md](SECURITY.md)。
-- 本地开发、测试规范与第三方内核修改约定请见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 开源协议与致谢
 
-- OpenUninstall 自有代码采用 [MIT License](LICENSE) 开源。
-- 内置的 **Bulk Crap Uninstaller (BCUninstaller v6.3)**（位于 `third_party/bcu/`）遵循其原有 [Apache License 2.0](third_party/bcu/Licence.txt)，全部二次修改声明与第三方组件清单详见 [NOTICE](NOTICE) 与 [THIRD_PARTY.md](THIRD_PARTY.md)。
+OpenUninstall 自有代码采用 [MIT License](LICENSE)。内置的 [BCUninstaller 6.3](https://github.com/Klocman/Bulk-Crap-Uninstaller) 衍生代码保留 [Apache License 2.0](third_party/bcu/Licence.txt)。修改说明及其他组件归属见 [NOTICE](NOTICE) 和 [THIRD_PARTY.md](THIRD_PARTY.md)。便携包根目录提供 `BCU-LICENSE.txt`，`notices/` 收录 19 份许可、声明及元数据材料。

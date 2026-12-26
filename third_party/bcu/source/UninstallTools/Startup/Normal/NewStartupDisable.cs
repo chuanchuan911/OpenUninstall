@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): read StartupApproved without creating keys and compare byte states by value.
 */
 
 using System;
@@ -73,11 +74,11 @@ namespace UninstallTools.Startup.Normal
         {
             try
             {
-                using (var key = RegistryTools.CreateSubKeyRecursively(GetStartupApprovedKey(startupEntry)))
+                using (var key = RegistryTools.OpenRegistryKey(GetStartupApprovedKey(startupEntry), false, true))
                 {
-                    return key.GetValue(startupEntry.EntryLongName) is byte[] bytes 
+                    return key?.GetValue(startupEntry.EntryLongName) is byte[] bytes
                         && bytes.Length > 0 
-                        && !bytes[0].Equals(0x02);
+                        && bytes[0] != 0x02 && bytes[0] != 0x06;
                 }
             }
             catch (SystemException ex)

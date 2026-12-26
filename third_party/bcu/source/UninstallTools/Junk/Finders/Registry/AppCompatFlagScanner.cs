@@ -1,9 +1,9 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): require an owned executable path instead of a textual prefix.
 */
 
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using Klocman.Tools;
@@ -13,7 +13,7 @@ using UninstallTools.Properties;
 
 namespace UninstallTools.Junk.Finders.Registry
 {
-    public class AppCompatFlagScanner : IJunkCreator
+    public class AppCompatFlagScanner : JunkCreatorBase
     {
         private static readonly IEnumerable<string> AppCompatFlags = new[]
         {
@@ -21,11 +21,7 @@ namespace UninstallTools.Junk.Finders.Registry
             @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags"
         };
 
-        public void Setup(ICollection<ApplicationUninstallerEntry> allUninstallers)
-        {
-        }
-
-        public IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
+        public override IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
         {
             if (string.IsNullOrEmpty(target.InstallLocation))
                 yield break;
@@ -44,8 +40,7 @@ namespace UninstallTools.Junk.Finders.Registry
                     foreach (var valueName in key.GetValueNames())
                     {
                         // Check for matches
-                        if (valueName.StartsWith(target.InstallLocation,
-                            StringComparison.InvariantCultureIgnoreCase))
+                        if (OwnsPath(target, valueName))
                         {
                             var junk = new RegistryValueJunk(key.Name, valueName, target, this);
                             junk.Confidence.Add(ConfidenceRecords.ExplicitConnection);
@@ -56,6 +51,6 @@ namespace UninstallTools.Junk.Finders.Registry
             }
         }
 
-        public string CategoryName => Localisation.Junk_AppCompat_GroupName;
+        public override string CategoryName => Localisation.Junk_AppCompat_GroupName;
     }
 }

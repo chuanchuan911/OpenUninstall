@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): reject duplicate App fields and path-prefix collisions.
 */
 
 using System;
@@ -33,15 +34,7 @@ namespace UninstallTools.Junk.Finders.Registry
                     var value = key.GetStringSafe(valueName);
                     if (string.IsNullOrEmpty(value)) continue;
 
-                    var appIndex = value.IndexOf("|App=", StringComparison.InvariantCultureIgnoreCase);
-                    var start = appIndex + 5;
-                    if(appIndex == -1 || start >= value.Length) continue;
-
-                    var charCount = value.IndexOf('|', start) - start;
-                    if (charCount <= 0) continue;
-
-                    var fullPath = Environment.ExpandEnvironmentVariables(value.Substring(start, charCount));
-                    if (fullPath.StartsWith(target.InstallLocation, StringComparison.InvariantCultureIgnoreCase))
+                    if (OwnsPath(target, GetApplication(value)))
                     {
                         var node = new RegistryValueJunk(FirewallRulesKey, valueName, target, this);
                         node.Confidence.Add(ConfidenceRecords.ExplicitConnection);
@@ -51,6 +44,18 @@ namespace UninstallTools.Junk.Finders.Registry
             }
 
             return results;
+        }
+
+        private static string GetApplication(string rule)
+        {
+            string path = null;
+            foreach (var field in rule.Split('|'))
+            {
+                if (!field.StartsWith("App=", StringComparison.OrdinalIgnoreCase)) continue;
+                if (path != null) return null;
+                path = Environment.ExpandEnvironmentVariables(field[4..]);
+            }
+            return path;
         }
 
         private static Microsoft.Win32.RegistryKey GetFirewallRulesKey()

@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): read legacy disabled startup records without creating keys.
 */
 
 using System;
@@ -52,10 +53,10 @@ namespace UninstallTools.Startup.Normal
             foreach (var entry in existingEntries)
                 yield return entry;
 
-            using (var regDisKey = RegistryTools.CreateSubKeyRecursively(RegistryDisabledKey.Path))
+            using (var regDisKey = RegistryTools.OpenRegistryKey(RegistryDisabledKey.Path, false, true))
             {
                 var badLocations = new List<string>();
-                foreach (var subKeyName in regDisKey.GetSubKeyNames())
+                foreach (var subKeyName in regDisKey?.GetSubKeyNames() ?? Array.Empty<string>())
                 {
                     using (var subKey = regDisKey.OpenSubKey(subKeyName))
                     {
@@ -118,9 +119,9 @@ namespace UninstallTools.Startup.Normal
                 }
             }
 
-            using (var hddDisKey = RegistryTools.CreateSubKeyRecursively(DriveDisabledKey.Path))
+            using (var hddDisKey = RegistryTools.OpenRegistryKey(DriveDisabledKey.Path, false, true))
             {
-                foreach (var subKeyName in hddDisKey.GetSubKeyNames())
+                foreach (var subKeyName in hddDisKey?.GetSubKeyNames() ?? Array.Empty<string>())
                 {
                     using (var subKey = hddDisKey.OpenSubKey(subKeyName))
                     {

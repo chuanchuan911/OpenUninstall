@@ -1,6 +1,8 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): only issue update commands for canonical uninstallable update IDs.
+    Modified by OpenUninstall (2026): report failed or unreadable Windows Update inventory queries.
 */
 
 using System;
@@ -17,15 +19,13 @@ namespace UninstallTools.Factory
     public class WindowsUpdateFactory : IIndependantUninstallerFactory
     {
         private static string HelperPath { get; } = Path.Combine(UninstallToolsGlobalConfig.AssemblyLocation, @"WinUpdateHelper.exe");
-        private static bool IsHelperAvailable() => File.Exists(HelperPath);
 
         public IList<ApplicationUninstallerEntry> GetUninstallerEntries(ListGenerationProgress.ListGenerationCallback progressCallback)
         {
-            var results = new List<ApplicationUninstallerEntry>();
-            if (!IsHelperAvailable()) return results;
-
+            var results = new InventoryResult();
             var output = FactoryTools.StartHelperAndReadOutput(HelperPath, "list");
-            if (string.IsNullOrEmpty(output) || output.Trim().StartsWith("Error", StringComparison.OrdinalIgnoreCase)) return results;
+            if (output == null || output.Trim().StartsWith("Error", StringComparison.OrdinalIgnoreCase))
+                return new InventoryResult { IsIncomplete = true };
 
             foreach (var group in FactoryTools.ExtractAppDataSetsFromHelperOutput(output))
             {
@@ -33,6 +33,7 @@ namespace UninstallTools.Factory
                 {
                     UninstallerKind = UninstallerType.WindowsUpdate,
                     IsUpdate = true,
+                    IsProtected = true,
                     Publisher = "Microsoft Corporation"
                 };
                 foreach (var valuePair in group)
@@ -74,12 +75,14 @@ namespace UninstallTools.Factory
                     }
                 }
 
-                entry.UninstallString = $"\"{HelperPath}\" uninstall {entry.RatingId}";
+                if (!Guid.TryParseExact(entry.RatingId, "D", out var id) || id == Guid.Empty) continue;
+                if (!entry.IsProtected) entry.UninstallString = $"\"{HelperPath}\" uninstall {entry.RatingId}";
                 entry.QuietUninstallString = entry.UninstallString;
 
                 results.Add(entry);
             }
 
+            results.CheckHelperOutput(output);
             return results;
         }
 

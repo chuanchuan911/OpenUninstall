@@ -1,0 +1,326 @@
+{
+  "node": "v24.11.1",
+  "os": "win32 10.0.26300",
+  "cpu": "13th Gen Intel(R) Core(TM) i9-13900HX",
+  "viewport": {
+    "width": 720,
+    "height": 480
+  },
+  "count": 10000,
+  "warmups": 1,
+  "repeats": 5,
+  "medians": {
+    "mount": {
+      "wallMs": 183.44,
+      "cpuMs": 172
+    },
+    "middle": {
+      "wallMs": 40.53,
+      "cpuMs": 63
+    },
+    "bottom": {
+      "wallMs": 22.82,
+      "cpuMs": 16
+    },
+    "selectLast": {
+      "wallMs": 35.05,
+      "cpuMs": 31
+    },
+    "searchOne": {
+      "wallMs": 20.55,
+      "cpuMs": 16
+    },
+    "searchPublisher": {
+      "wallMs": 27.24,
+      "cpuMs": 31
+    },
+    "selectAll": {
+      "wallMs": 45.43,
+      "cpuMs": 63
+    },
+    "preview": {
+      "wallMs": 31.68,
+      "cpuMs": 32
+    },
+    "toggleMode": {
+      "wallMs": 9.13,
+      "cpuMs": 16
+    },
+    "lastPage": {
+      "wallMs": 13.12,
+      "cpuMs": 16
+    }
+  },
+  "samples": [
+    {
+      "metrics": {
+        "mount": {
+          "wallMs": 457.86,
+          "cpuMs": 563
+        },
+        "middle": {
+          "wallMs": 72.18,
+          "cpuMs": 109
+        },
+        "bottom": {
+          "wallMs": 41.64,
+          "cpuMs": 31
+        },
+        "selectLast": {
+          "wallMs": 45.95,
+          "cpuMs": 47
+        },
+        "searchOne": {
+          "wallMs": 38.68,
+          "cpuMs": 31
+        },
+        "searchPublisher": {
+          "wallMs": 54.46,
+          "cpuMs": 78
+        },
+        "selectAll": {
+          "wallMs": 164.91,
+          "cpuMs": 219
+        },
+        "preview": {
+          "wallMs": 91.24,
+          "cpuMs": 93
+        },
+        "toggleMode": {
+          "wallMs": 23.56,
+          "cpuMs": 48
+        },
+        "lastPage": {
+          "wallMs": 26.77,
+          "cpuMs": 46
+        }
+      },
+      "dom": {
+        "rows": [
+          23,
+          37,
+          23
+        ],
+        "queued": 25,
+        "commands": 25
+      },
+      "inventoryRequests": 2
+    },
+    {
+      "metrics": {
+        "mount": {
+          "wallMs": 170.63,
+          "cpuMs": 172
+        },
+        "middle": {
+          "wallMs": 41.7,
+          "cpuMs": 109
+        },
+        "bottom": {
+          "wallMs": 23.51,
+          "cpuMs": 16
+        },
+        "selectLast": {
+          "wallMs": 40.56,
+          "cpuMs": 47
+        },
+        "searchOne": {
+          "wallMs": 22.35,
+          "cpuMs": 31
+        },
+        "searchPublisher": {
+          "wallMs": 27.24,
+          "cpuMs": 31
+        },
+        "selectAll": {
+          "wallMs": 45.43,
+          "cpuMs": 110
+        },
+        "preview": {
+          "wallMs": 21.23,
+          "cpuMs": 15
+        },
+        "toggleMode": {
+          "wallMs": 9.13,
+          "cpuMs": 0
+        },
+        "lastPage": {
+          "wallMs": 13.12,
+          "cpuMs": 0
+        }
+      },
+      "dom": {
+        "rows": [
+          23,
+          37,
+          23
+        ],
+        "queued": 25,
+        "commands": 25
+      },
+      "inventoryRequests": 2
+    },
+    {
+      "metrics": {
+        "mount": {
+          "wallMs": 142.22,
+          "cpuMs": 141
+        },
+        "middle": {
+          "wallMs": 12.71,
+          "cpuMs": 15
+        },
+        "bottom": {
+          "wallMs": 22.82,
+          "cpuMs": 32
+        },
+        "selectLast": {
+          "wallMs": 7.76,
+          "cpuMs": 0
+        },
+        "searchOne": {
+          "wallMs": 6.99,
+          "cpuMs": 15
+        },
+        "searchPublisher": {
+          "wallMs": 19.93,
+          "cpuMs": 31
+        },
+        "selectAll": {
+          "wallMs": 31.73,
+          "cpuMs": 32
+        },
+        "preview": {
+          "wallMs": 25.9,
+          "cpuMs": 31
+        },
+        "toggleMode": {
+          "wallMs": 6.7,
+          "cpuMs": 16
+        },
+        "lastPage": {
+          "wallMs": 7.37,
+          "cpuMs": 0
+        }
+      },
+      "dom": {
+        "rows": [
+          23,
+          37,
+          23
+        ],
+        "queued": 25,
+        "commands": 25
+      },
+      "inventoryRequests": 2
+    },
+    {
+      "metrics": {
+        "mount": {
+          "wallMs": 187.62,
+          "cpuMs": 171
+        },
+        "middle": {
+          "wallMs": 40.53,
+          "cpuMs": 63
+        },
+        "bottom": {
+          "wallMs": 19.95,
+          "cpuMs": 15
+        },
+        "selectLast": {
+          "wallMs": 35.05,
+          "cpuMs": 31
+        },
+        "searchOne": {
+          "wallMs": 20.55,
+          "cpuMs": 16
+        },
+        "searchPublisher": {
+          "wallMs": 35.61,
+          "cpuMs": 62
+        },
+        "selectAll": {
+          "wallMs": 65.25,
+          "cpuMs": 63
+        },
+        "preview": {
+          "wallMs": 111.21,
+          "cpuMs": 125
+        },
+        "toggleMode": {
+          "wallMs": 8.62,
+          "cpuMs": 16
+        },
+        "lastPage": {
+          "wallMs": 10.38,
+          "cpuMs": 16
+        }
+      },
+      "dom": {
+        "rows": [
+          23,
+          37,
+          23
+        ],
+        "queued": 25,
+        "commands": 25
+      },
+      "inventoryRequests": 2
+    },
+    {
+      "metrics": {
+        "mount": {
+          "wallMs": 183.44,
+          "cpuMs": 203
+        },
+        "middle": {
+          "wallMs": 13.83,
+          "cpuMs": 15
+        },
+        "bottom": {
+          "wallMs": 9.8,
+          "cpuMs": 0
+        },
+        "selectLast": {
+          "wallMs": 22.99,
+          "cpuMs": 31
+        },
+        "searchOne": {
+          "wallMs": 15.15,
+          "cpuMs": 16
+        },
+        "searchPublisher": {
+          "wallMs": 26.04,
+          "cpuMs": 15
+        },
+        "selectAll": {
+          "wallMs": 35.54,
+          "cpuMs": 62
+        },
+        "preview": {
+          "wallMs": 31.68,
+          "cpuMs": 32
+        },
+        "toggleMode": {
+          "wallMs": 11.43,
+          "cpuMs": 15
+        },
+        "lastPage": {
+          "wallMs": 14.84,
+          "cpuMs": 48
+        }
+      },
+      "dom": {
+        "rows": [
+          23,
+          37,
+          23
+        ],
+        "queued": 25,
+        "commands": 25
+      },
+      "inventoryRequests": 2
+    }
+  ]
+}

@@ -13,7 +13,7 @@
   --hairline-strong: rgba(255, 255, 255, 0.13);
   --ink-primary: #f4f4f5;
   --ink-secondary: #a1a1aa;
-  --ink-muted: #63636b;
+  --ink-muted: #95959f;
   --accent: #fafafa;
   --accent-fg: #09090b;
   --accent-soft: rgba(255, 255, 255, 0.09);
@@ -42,7 +42,7 @@
   --hairline-strong: rgba(24, 24, 27, 0.15);
   --ink-primary: #18181b;
   --ink-secondary: #52525b;
-  --ink-muted: #8e8e96;
+  --ink-muted: #686871;
   --accent: #18181b;
   --accent-fg: #ffffff;
   --accent-soft: rgba(24, 24, 27, 0.065);
@@ -71,7 +71,7 @@
   --hairline-strong: rgba(210, 230, 245, 0.15);
   --ink-primary: #eef4f8;
   --ink-secondary: #94a3b8;
-  --ink-muted: #5d6e80;
+  --ink-muted: #8799ad;
   --accent: #38bdf8;
   --accent-fg: #07131a;
   --accent-soft: rgba(56, 189, 248, 0.13);
@@ -100,7 +100,7 @@
   --hairline-strong: rgba(205, 238, 220, 0.14);
   --ink-primary: #ecf4f0;
   --ink-secondary: #92a69b;
-  --ink-muted: #596c62;
+  --ink-muted: #879d91;
   --accent: #34d399;
   --accent-fg: #051610;
   --accent-soft: rgba(52, 211, 153, 0.13);
@@ -175,4 +175,98 @@ body,
 
 .animate-in {
   animation: modalIn 150ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+:is(button, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+dialog {
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Smaller CSS viewports are common on high-DPI desktop displays. */
+@media (max-width: 960px) {
+  .window-brand, .window-actions {
+    width: auto;
+    flex-shrink: 0;
+  }
+  .window-bar nav button {
+    white-space: nowrap;
+    padding-inline: 8px;
+  }
+  main > aside {
+    min-width: 325px;
+  }
+  main > aside > div {
+    padding-inline: 16px;
+  }
+}
+
+@media (max-width: 760px) {
+  .window-bar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 6px 10px;
+    gap: 5px;
+  }
+  .window-bar nav {
+    order: 1;
+    width: 100%;
+    overflow-x: auto;
+    justify-content: safe center;
+  }
+  main:has(> aside) {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  main > section {
+    min-height: 330px;
+    flex: 1 0 52%;
+  }
+  main > aside {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    height: auto;
+    min-height: 250px;
+    flex: 1 0 48%;
+  }
+}
+
+@media (max-width: 460px) {
+  .window-brand > span {
+    display: none;
+  }
+  main > div > div, main > div > div > form {
+    padding-inline: 12px;
+  }
+}
+
+@media (max-height: 440px) {
+  main > section {
+    overflow-y: auto;
+  }
+  main > section > div:nth-child(2) {
+    min-height: 110px;
+  }
+  dialog > div {
+    overflow-y: auto;
+  }
+  dialog > div > div {
+    flex-shrink: 0;
+  }
 }

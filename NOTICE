@@ -7,64 +7,173 @@ Version 2.0.
 
 Original Bulk Crap Uninstaller copyright notice:
   Copyright (c) 2017-2026 Marcin Szeniak (Klocman) and contributors
-  See third_party/bcu/Licence.txt and third_party/bcu/NOTICE for full license & notices.
+  Copyright 2017 Marcin Szeniak (third_party/bcu/Licence.txt)
 
-Summary of modifications made to vendored BCUninstaller sources under third_party/bcu/
-(as required by Apache License 2.0 Section 4(b)):
-  1. source/UninstallTools/UninstallTools.csproj &
-     source/UninstallTools/Factory/InfoAdders/FastSizeGenerator.cs:
-     Removed COMReference dependency on Scripting.FileSystemObject for pure dotnet CLI
-     SDK compilation and replaced unbounded COM directory walk with bounded,
-     reparse-point-safe .NET directory size estimation.
-  2. source/UninstallTools/Factory/InfoAdders/UninstallerTypeAdder.cs:
-     Replaced full-file line-by-line StreamReader scan for NSIS signature with bounded
-     binary buffer scan (first 512 KB + last 64 KB) to eliminate multi-second stalls on
-     100 MB+ executables.
-  3. source/UninstallTools/UninstallToolsGlobalConfig.cs,
-     source/UninstallTools/Factory/ApplicationUninstallerFactory.cs,
-     source/UninstallTools/Factory/FactoryThreadedHelpers.cs,
-     source/UninstallTools/Factory/InfoAdders/MsiInfoAdder.cs,
-     source/UninstallTools/Factory/StoreAppFactory.cs:
-     Added FastStartupMode option (default false) to parallelize independent factories,
-     defer eager MSI component lookup and GDI icon decoding during initial listing, and
-     allow configuring a writable AppInfoCachePath.
-  4. source/KlocTools/Forms/Tools/PremadeDialogs.cs &
-     source/UninstallTools/Factory/FactoryTools.cs:
-     Added SuppressDialogs option for headless/WebView hosts and guarded helper process
-     invocation against Win32Exception.
-  5. source/app.manifest & source/StoreAppHelper/AppManager.cs:
-     Switched helper execution level to asInvoker so helpers inherit host elevation and
-     added non-elevated current-user fallback in PackageManager query.
-  6. source/UninstallTools/Junk/Containers/StartupJunkNode.cs:
-     Exposed StartupJunkNode.Entry as public so OpenUninstall's SafetyGate can explicitly
-     block ServiceEntry (Windows service) deletions during junk cleanup.
-  7. source/HelperTools/LogWriter.cs &
-     source/UninstallTools/Factory/ApplicationUninstallerFactoryCache.cs:
-     Made LogWriter thread-safe and prevented log write failures from polluting helper
-     stdout protocols; added lock protection, Trace-only error logging, and atomic
-     temp-file writes to InfoCache.xml.
-  8. source/OculusHelper/Program.cs &
-     source/OculusHelper/OculusManager.cs:
-     Fixed /uninstall exception handler to return ERROR_FUNCTION_FAILED instead of
-     ERROR_SUCCESS, replaced wildcard SearchOption.AllDirectories deletion with exact
-     validated canonical-name paths without following reparse points, and routed
-     exceptions to LogWriter instead of stdout.
-  9. source/SteamHelper/SteamUninstaller.cs,
-     source/UninstallTools/Factory/InfoAdders/GenerateSteamHelperStrings.cs &
-     source/UninstallTools/Factory/SteamFactory.cs:
-     Disabled destructive Steam silent uninstall (which killed Steam.exe and called
-     raw Directory.Delete bypassing SafetyGate/rollback); always use official Steam
-     uninstall protocol with bounded timeout, safe non-console stdin checks, and
-     Trace-only diagnostics.
- 10. source/StoreAppHelper/AppManager.cs:
-     Added bounded 10-minute timeout to PackageManager.RemovePackageAsync and marked
-     framework/resource/core inbox Store packages (WindowsStore, DesktopAppInstaller,
-     VCLibs, UI.Xaml, SecHealthUI, ShellExperienceHost, etc.) as protected.
- 11. source/UninstallTools/Junk/Finders/Misc/ShortcutJunk.cs,
-     source/UninstallTools/Junk/Finders/Drive/CommonDriveJunkScanner.cs,
-     source/UninstallTools/Junk/Finders/Registry/DebugTracingScanner.cs &
-     source/UninstallTools/Factory/ChocolateyFactory.cs:
-     Enforced exact Steam AppID token-boundary and path-segment prefix matching in
-     ShortcutJunk, skipped reparse points in CommonDriveJunkScanner, opened
-     HKLM\SOFTWARE\Microsoft\Tracing read-only in DebugTracingScanner, and added
-     package-name validation plus bounded async process timeouts to ChocolateyFactory.
+The upstream license and notice are third_party/bcu/Licence.txt and
+third_party/bcu/NOTICE in the source tree. The portable distribution carries
+BCU-LICENSE.txt and notices/BCU-NOTICE.txt. OpenUninstall is an independent
+derivative. The upstream support information applies to official BCU releases.
+
+OpenUninstall modifications to the BCU sources (2026)
+
+  * Build the non-UI parts of KlocTools and UninstallTools and their localized
+    resources. Exclude legacy editors, controls, images and the ObjectListView
+    reference. Retain localized boolean labels and noninteractive exception
+    reporting. Pin System.Management, guard the optional Debug ruleset and
+    align the three x64 helpers with the host's framework-dependent layout.
+    The shared asInvoker manifest lets helpers inherit the caller's elevation.
+  * Compare absolute filesystem paths at directory boundaries and read the
+    PE machine type from the declared COFF header. Replace the Scripting COM
+    size walk with bounded .NET traversal that skips reparse points. Bound
+    Everything queries and scan only the first 512 KiB and last 64 KiB for
+    the NSIS signature.
+  * Add FastStartupMode, parallel discovery, deferred MSI and icon lookup
+    and a configurable cache path. Synchronize logging and cache updates,
+    use temporary files for cache replacement and keep diagnostics off the
+    helper output channel. Limit cached metadata, match provider identities
+    and scope, avoid note writes during discovery and propagate worker errors.
+  * Limit Oculus discovery to local manifests read with System.Text.Json.
+    Removal now reports unsupported. The former deletion, process and service
+    operations and the Newtonsoft.Json and ServiceController dependencies
+    have been removed.
+  * Validate Steam libraries, manifest identities, numeric IDs and commands.
+    Use the interactive Steam uninstall protocol, bound the wait and check
+    the manifest before suggesting game-specific caches. Disable destructive
+    silent removal and reject ambiguous targets.
+  * Query current-user Store packages, check the full package name and
+    protection status again at removal, route exports through the helper
+    distinguish denial, cancellation, timeout and other failures, reconcile
+    the final query count and recheck the OS package identity after removal.
+  * Read local Scoop and Chocolatey inventory without launching either
+    package manager. Check package identity, installation scope and commands.
+    Tighten registry, script, Windows feature and update discovery. Open
+    startup keys read-only during discovery and match unique install paths.
+  * Check ownership, path segments, reparse points and conflicting evidence
+    in drive, shortcut, startup and registry scans. Bound traversal, isolate
+    scanner failures, merge by resource identity, retain review flags and
+    distinguish registry keys from values. Expose the startup entry for
+    host policy checks and limit orphan searches to empty leaf directories.
+  * Check provider policy at dispatch, remove temporary NSIS execution,
+    avoid unrelated processes in batch jobs, limit waits and report
+    cancellation, process failures and MSI reboot results separately.
+  * Bind MSI actions to a single registered product and a system executable.
+    Avoid inferring MSI removals from Burn package paths. Recheck startup
+    command targets and record the exact COM server before cleanup.
+  * Report incomplete inventory by source, and correct format placeholders
+    for Greek time labels and Traditional Chinese MSI progress.
+  * Reuse the XML serializer assembly for repeated application cache saves,
+    preserve valid UTF-16 pairs and defer icon decoding to validated host requests.
+
+BCU files modified since OpenUninstall baseline 7561e2e
+Paths are relative to third_party/bcu/.
+
+  source/Directory.Build.props
+  source/KlocTools/Properties/Localisation.el.resx
+  source/UninstallTools/Properties/Localisation.zh-Hant.resx
+  source/KlocTools/Extensions/BooleanTools.cs
+  source/KlocTools/Forms/Tools/PremadeDialogs.cs
+  source/KlocTools/KlocTools.csproj
+  source/KlocTools/Tools/FilesystemTools.cs
+  source/KlocTools/Tools/PathTools.cs
+  source/KlocTools/Tools/SerializationTools.cs
+  source/KlocTools/Tools/WindowsTools.cs
+  source/OculusHelper/OculusHelper.csproj
+  source/OculusHelper/OculusManager.cs
+  source/OculusHelper/Program.cs
+  source/SteamHelper/Misc.cs
+  source/SteamHelper/Program.cs
+  source/SteamHelper/SteamApplicationInfo.cs
+  source/SteamHelper/SteamHelper.csproj
+  source/SteamHelper/SteamInstallation.cs
+  source/SteamHelper/SteamUninstaller.cs
+  source/StoreAppHelper/AppManager.cs
+  source/StoreAppHelper/Program.cs
+  source/StoreAppHelper/StoreAppHelper.csproj
+  source/UninstallTools/ApplicationEntrySerializer.cs
+  source/UninstallTools/Factory/ApplicationEntryTools.cs
+  source/UninstallTools/Factory/ApplicationUninstallerFactory.cs
+  source/UninstallTools/Factory/ApplicationUninstallerFactoryCache.cs
+  source/UninstallTools/Factory/ChocolateyFactory.cs
+  source/UninstallTools/Factory/ConcurrentApplicationFactory.cs
+  source/UninstallTools/Factory/DirectoryFactory.cs
+  source/UninstallTools/Factory/FactoryTools.cs
+  source/UninstallTools/Factory/InfoAdders/AppExecutablesSearcher.cs
+  source/UninstallTools/Factory/InfoAdders/FastSizeGenerator.cs
+  source/UninstallTools/Factory/InfoAdders/GenerateSteamHelperStrings.cs
+  source/UninstallTools/Factory/InfoAdders/InfoAdderManager.cs
+  source/UninstallTools/Factory/InfoAdders/MsiUninstallStringGenerator.cs
+  source/UninstallTools/Factory/OculusFactory.cs
+  source/UninstallTools/Factory/RegistryFactory.cs
+  source/UninstallTools/Factory/ScoopFactory.cs
+  source/UninstallTools/Factory/ScriptFactory.cs
+  source/UninstallTools/Factory/SteamFactory.cs
+  source/UninstallTools/Factory/StoreAppFactory.cs
+  source/UninstallTools/Factory/WindowsFeatureFactory.cs
+  source/UninstallTools/Factory/WindowsUpdateFactory.cs
+  source/UninstallTools/Junk/Confidence/ConfidenceCollection.cs
+  source/UninstallTools/Junk/Confidence/ConfidenceGenerators.cs
+  source/UninstallTools/Junk/Confidence/ConfidenceRecord.cs
+  source/UninstallTools/Junk/Confidence/ConfidenceRecords.cs
+  source/UninstallTools/Junk/Containers/JunkResultBase.cs
+  source/UninstallTools/Junk/Containers/RegistryKeyJunk.cs
+  source/UninstallTools/Junk/Containers/RegistryValueJunk.cs
+  source/UninstallTools/Junk/Finders/Drive/CommonDriveJunkScanner.cs
+  source/UninstallTools/Junk/Finders/Drive/PrefetchScanner.cs
+  source/UninstallTools/Junk/Finders/Drive/SpecificUninstallerKindScanner.cs
+  source/UninstallTools/Junk/Finders/Drive/UninstallerLocationScanner.cs
+  source/UninstallTools/Junk/Finders/Drive/WerScanner.cs
+  source/UninstallTools/Junk/Finders/JunkCreatorBase.cs
+  source/UninstallTools/Junk/Finders/Misc/ShortcutJunk.cs
+  source/UninstallTools/Junk/Finders/Misc/StartupJunk.cs
+  source/UninstallTools/Junk/Finders/Registry/AppCompatFlagScanner.cs
+  source/UninstallTools/Junk/Finders/Registry/AudioPolicyConfigScanner.cs
+  source/UninstallTools/Junk/Finders/Registry/ComScanner.cs
+  source/UninstallTools/Junk/Finders/Registry/DebugTracingScanner.cs
+  source/UninstallTools/Junk/Finders/Registry/EventLogScanner.cs
+  source/UninstallTools/Junk/Finders/Registry/FirewallRuleScanner.cs
+  source/UninstallTools/Junk/Finders/Registry/HeapLeakDetectionScanner.cs
+  source/UninstallTools/Junk/Finders/Registry/InstallerFoldersScanner.cs
+  source/UninstallTools/Junk/Finders/Registry/RegisteredApplicationsFinder.cs
+  source/UninstallTools/Junk/Finders/Registry/SoftwareRegKeyScanner.cs
+  source/UninstallTools/Junk/Finders/Registry/TracingScanner.cs
+  source/UninstallTools/Junk/Finders/Registry/UninstallerKeySearcher.cs
+  source/UninstallTools/Junk/Finders/Registry/UserAssistScanner.cs
+  source/UninstallTools/Junk/JunkManager.cs
+  source/UninstallTools/Junk/ProgramFilesOrphans.cs
+  source/UninstallTools/Startup/Browser/BrowserEntryFactory.cs
+  source/UninstallTools/Startup/Normal/NewStartupDisable.cs
+  source/UninstallTools/Startup/Normal/OldStartupDisable.cs
+  source/UninstallTools/Startup/Normal/StartupEntry.cs
+  source/UninstallTools/Startup/Normal/StartupEntryFactory.cs
+  source/UninstallTools/Startup/StartupManager.cs
+  source/UninstallTools/ThreadedWorkSpreader.cs
+  source/UninstallTools/UninstallTools.csproj
+  source/UninstallTools/UninstallToolsGlobalConfig.cs
+  source/UninstallTools/Uninstaller/BulkUninstallEntry.cs
+  source/UninstallTools/Uninstaller/BulkUninstallTask.cs
+  source/UninstallTools/Uninstaller/MsiCommandIdentity.cs
+  source/UninstallTools/Uninstaller/UninstallManager.cs
+
+BCU tree additions since 7561e2e
+
+  source/UninstallTools/Junk/JunkPath.cs
+
+Earlier OpenUninstall changes retained without further edits in this revision
+
+  source/HelperTools/LogWriter.cs
+  source/UninstallTools/Factory/FactoryThreadedHelpers.cs
+  source/UninstallTools/Factory/InfoAdders/MsiInfoAdder.cs
+  source/UninstallTools/Factory/InfoAdders/UninstallerTypeAdder.cs
+  source/UninstallTools/Junk/Containers/StartupJunkNode.cs
+  source/app.manifest
+
+Additional attributions
+
+  HelperTools/ResultWin32.cs credits pinvoke.net, the NABU Project and
+  Microsoft.Win32.Interop Library, Copyright © 2005, adontz.
+  Task Scheduler Managed Wrapper, David Hall, Copyright © 2002-2025 (MIT).
+  Lucide credits Cole Bemis 2013-2022 for portions from Feather (MIT) and
+  Lucide Contributors 2022 for the remaining work (ISC).
+
+See THIRD_PARTY.md for source credits, package versions, the accompanying
+license and notice files, and the scope of the historical sources.

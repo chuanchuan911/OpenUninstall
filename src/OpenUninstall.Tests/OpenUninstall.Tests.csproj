@@ -17,5 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\OpenUninstall.Core\OpenUninstall.Core.csproj" />
+    <ProjectReference Include="..\OpenUninstall.Cli\OpenUninstall.Cli.csproj" />
   </ItemGroup>
+  <Import Project="..\BcuHelpers.targets" />
 </Project>

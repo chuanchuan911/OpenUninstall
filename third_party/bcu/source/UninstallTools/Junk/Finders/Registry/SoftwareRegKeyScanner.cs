@@ -1,13 +1,14 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): verify evidence in its own hive, cap registry enumeration and reject ambiguous keys.
 */
 
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security;
+using System.Diagnostics;
 using Klocman.Extensions;
 using Klocman.Tools;
 using Microsoft.Win32;
@@ -88,8 +89,6 @@ namespace UninstallTools.Junk.Finders.Registry
 
         private static readonly ICollection<string> SoftwareRegKeys;
 
-        private ApplicationUninstallerEntry _uninstaller;
-
         static SoftwareRegKeyScanner()
         {
             if (ProcessTools.Is64BitProcess)
@@ -108,164 +107,73 @@ namespace UninstallTools.Junk.Finders.Registry
 
         public override IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
         {
-            _uninstaller = target;
             var output = new List<RegistryKeyJunk>();
-
-            foreach (var softwareKeyName in SoftwareRegKeys)
+            foreach (var rootName in SoftwareRegKeys)
             {
-                using (var softwareKey = RegistryTools.OpenRegistryKey(softwareKeyName))
+                using var root = RegistryTools.OpenRegistryKey(rootName, false, true);
+                if (root == null) continue;
+                var remaining = 4096;
+                // Visit direct children before spending the budget on vendor subtrees.
+                var pending = new Queue<(string Path, int Depth)>();
+                Visit(root, 0, target, output, ref remaining, pending);
+                while (remaining > 0 && pending.TryDequeue(out var next))
                 {
-                    if (softwareKey != null)
-                        output.AddRange(FindJunkRecursively(softwareKey));
+                    using var parent = RegistryTools.OpenRegistryKey(next.Path, false, true);
+                    if (parent != null) Visit(parent, next.Depth, target, output, ref remaining, pending);
                 }
             }
-
-            return output.Concat(ScanRelatedKeys(output));
-        }
-
-        private IEnumerable<RegistryKeyJunk> FindJunkRecursively(RegistryKey softwareKey, int level = -1)
-        {
-            var added = new List<RegistryKeyJunk>();
-            IEnumerable<RegistryKeyJunk> returnList = added;
-
-            try
-            {
-                // Don't try to scan root keys
-                if (level > -1)
-                {
-                    var keyName = Path.GetFileName(softwareKey.Name);
-                    var keyDir = Path.GetDirectoryName(softwareKey.Name);
-                    var confidence = ConfidenceGenerators.GenerateConfidence(keyName, keyDir, level, _uninstaller).ToList();
-
-                    // Check if application's location is explicitly mentioned in any of the values
-                    if (softwareKey.TryGetValueNames().Any(valueName => TestValueForMatches(softwareKey, valueName)))
-                        confidence.Add(ConfidenceRecords.ExplicitConnection);
-
-                    if (confidence.Any())
-                    {
-                        // TODO Add extra confidence if the key is, or will be empty after junk removal
-                        var newNode = new RegistryKeyJunk(softwareKey.Name, _uninstaller, this);
-                        newNode.Confidence.AddRange(confidence);
-                        added.Add(newNode);
-                    }
-                }
-
-                // Limit recursion depth
-                if (level <= 1)
-                {
-                    foreach (var subKeyName in softwareKey.GetSubKeyNames())
-                    {
-                        if (KeyBlacklist.Contains(subKeyName, StringComparison.InvariantCultureIgnoreCase))
-                            continue;
-
-                        using (var subKey = softwareKey.OpenSubKey(subKeyName, false))
-                        {
-                            if (subKey != null)
-                                // ReSharper disable once PossibleMultipleEnumeration
-                                returnList = returnList.Concat(FindJunkRecursively(subKey, level + 1));
-                        }
-                    }
-                }
-
-                ConfidenceGenerators.TestForSimilarNames(_uninstaller, AllUninstallers, added.Select(x => new KeyValuePair<JunkResultBase, string>(x, x.RegKeyName)).ToList());
-            }
-            // Reg key invalid
-            catch (ArgumentException)
-            {
-            }
-            catch (SecurityException)
-            {
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-
-            // ReSharper disable once PossibleMultipleEnumeration
-            return returnList;
-        }
-
-        private bool TestValueForMatches(RegistryKey softwareKey, string valueName)
-        {
-            bool hit;
-            if (InstallDirKeyNames.Contains(valueName, StringComparison.InvariantCultureIgnoreCase))
-            {
-                hit = PathTools.SubPathIsInsideBasePath(_uninstaller.InstallLocation, softwareKey.GetStringSafe(valueName), true, true);
-            }
-            else if (ExePathKeyNames.Contains(valueName, StringComparison.InvariantCultureIgnoreCase))
-            {
-                hit = TestPathsMatchExe(softwareKey.GetStringSafe(valueName));
-            }
-            else if (ExeOrDirPathKeyNames.Contains(valueName, StringComparison.InvariantCultureIgnoreCase))
-            {
-                var path = softwareKey.GetStringSafe(valueName);
-                hit = File.Exists(path)
-                    ? TestPathsMatchExe(softwareKey.GetStringSafe(valueName))
-                    : PathTools.SubPathIsInsideBasePath(_uninstaller.InstallLocation, softwareKey.GetStringSafe(valueName), true, true);
-            }
-            else
-            {
-                hit = PathTools.SubPathIsInsideBasePath(_uninstaller.InstallLocation, softwareKey.GetStringSafe(null), true, true);
-            }
-
-            return hit;
-        }
-
-        private IEnumerable<RegistryKeyJunk> ScanRelatedKeys(IEnumerable<RegistryKeyJunk> itemsToCompare)
-        {
-            var input = itemsToCompare.ToList();
-            var output = new List<RegistryKeyJunk>();
-
-            foreach (var registryJunkNode in input)
-            {
-                var nodeName = registryJunkNode.FullRegKeyPath;
-
-                // Check Wow first because non-wow path will match wow path
-                var softwareKey = new[] { KeyLmWow, KeyCuWow, KeyLm, KeyCu }.First(
-                    key => nodeName.StartsWith(key, StringComparison.InvariantCultureIgnoreCase));
-
-                nodeName = nodeName.Substring(softwareKey.Length + 1);
-
-                foreach (var keyToTest in SoftwareRegKeys.Except(new[] { softwareKey }))
-                {
-                    var nodePath = Path.Combine(keyToTest, nodeName);
-                    // Check if the same node exists in other root keys
-                    var node = input.FirstOrDefault(x => PathTools.PathsEqual(x.FullRegKeyPath, nodePath));
-
-                    if (node != null)
-                    {
-                        // Add any non-duplicate confidence to the existing node
-                        node.Confidence.AddRange(registryJunkNode.Confidence.ConfidenceParts
-                            .Where(x => !node.Confidence.ConfidenceParts.Any(x.Equals)));
-                    }
-                    else
-                    {
-                        try
-                        {
-                            // Check if the key acually exists
-                            using (var nodeKey = RegistryTools.OpenRegistryKey(nodePath, false))
-                            {
-                                if (nodeKey != null)
-                                {
-                                    var newNode = new RegistryKeyJunk(nodePath, _uninstaller, this);
-                                    newNode.Confidence.AddRange(registryJunkNode.Confidence.ConfidenceParts);
-                                    output.Add(newNode);
-                                }
-                            }
-                        }
-                        catch
-                        {
-                            // Ignore keys that don't exist
-                        }
-                    }
-                }
-            }
-
             return output;
         }
 
-        private bool TestPathsMatchExe(string keyValue)
+        private void Visit(RegistryKey parent, int depth, ApplicationUninstallerEntry target,
+            List<RegistryKeyJunk> output, ref int remaining, Queue<(string Path, int Depth)> pending)
         {
-            return PathTools.SubPathIsInsideBasePath(_uninstaller.InstallLocation, Path.GetDirectoryName(keyValue), true, true);
+            foreach (var name in parent.GetSubKeyNames())
+            {
+                if (--remaining < 0) break;
+                if (KeyBlacklist.Contains(name, StringComparer.OrdinalIgnoreCase) || name.Contains('/')) continue;
+                try
+                {
+                    using var child = parent.OpenSubKey(name, false);
+                    if (child == null) continue;
+
+                    var evidence = GetNameEvidence(name, parent.Name, depth, target);
+                    if (evidence.Count > 0)
+                    {
+                        // A path in one arbitrary value (e.g. recent documents) cannot own an entire tree.
+                        var paths = child.GetValueNames().Where(IsPathValue).ToArray();
+                        if (paths.Length == 0 || paths.All(n => OwnsPath(target, child.GetStringSafe(n), true)))
+                        {
+                            var node = new RegistryKeyJunk(child.Name, target, this);
+                            node.Confidence.AddRange(evidence);
+                            if (paths.Length > 0 && child.SubKeyCount == 0)
+                                node.Confidence.Add(ConfidenceRecords.ExplicitConnection);
+                            output.Add(node);
+                        }
+                    }
+                    if (depth < 2 && child.SubKeyCount > 0)
+                        pending.Enqueue((child.Name, depth + 1));
+                }
+                catch (SystemException ex)
+                {
+                    Trace.WriteLine(ex);
+                }
+            }
         }
+
+        private List<ConfidenceRecord> GetNameEvidence(string name, string parent, int depth, ApplicationUninstallerEntry target)
+        {
+            var evidence = ConfidenceGenerators.GenerateConfidence(name, parent, depth, target).ToList();
+            if (evidence.Count > 0 && (evidence.Contains(ConfidenceRecords.CompanyNameDidNotMatch) ||
+                evidence.Contains(ConfidenceRecords.ItemNameEqualsCompanyName) ||
+                ConfidenceGenerators.HasOtherOwner(target, AllUninstallers, name, Path.GetFileName(parent))))
+                evidence.Clear();
+            return evidence;
+        }
+
+        private static bool IsPathValue(string name) =>
+            InstallDirKeyNames.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+            ExePathKeyNames.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+            ExeOrDirPathKeyNames.Contains(name, StringComparer.OrdinalIgnoreCase);
     }
 }

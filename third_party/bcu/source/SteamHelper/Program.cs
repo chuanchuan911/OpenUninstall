@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): reject silent and ambiguous commands, filter duplicate manifests, distinguish timeout and failure.
 */
 
 using System;
@@ -9,6 +10,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Globalization;
 using Klocman;
 using Microsoft.Win32.Interop;
 
@@ -17,17 +19,18 @@ namespace SteamHelper
     internal static class Program
     {
         private static QueryType _queryType = QueryType.None;
-        private static bool _silentSwitch, _infoSwitch;
+        private static bool _infoSwitch;
         private static int _appId;
 
         /// <summary>
         /// Return codes:
         /// 0 - The operation completed successfully.
-        /// 59 - An unexpected network error occurred.
+        /// 1460 - The Steam client timed out.
+        /// 1627 - The operation failed.
         /// 1223 - The operation was canceled by the user.
         /// 
         /// Commands
-        /// u[ninstall] [/s[ilent]] AppID     - Uninstall a Steam App
+        /// u[ninstall] AppID                - Uninstall a Steam App
         /// i[nfo] AppID                      - Show information about a Steam App
         /// l[ist]                            - List all detected Steam App ID's
         /// l[ist] /i[nfo]                    - List information about all detected Steam Apps
@@ -51,34 +54,20 @@ namespace SteamHelper
                         break;
 
                     case QueryType.Uninstall:
-                        SteamUninstaller.UninstallSteamApp(SteamApplicationInfo.FromAppId(_appId), _silentSwitch);
+                        SteamUninstaller.UninstallSteamApp(SteamApplicationInfo.FromAppId(_appId));
                         break;
 
                     case QueryType.List:
-                        if (!_infoSwitch)
-                        {
-                            foreach (var result in SteamInstallation.Instance.SteamAppsLocations
-                                    .SelectMany(x => Directory.GetFiles(x, @"appmanifest_*.acf")
-                                                              .Select(p => Path.GetFileNameWithoutExtension(p).Substring(12)))
-                                    .Select(x => int.TryParse(x, out var num) ? num : (int?)null)
-                                    .Where(x => x != null)
-                                    .Distinct()
-                                    .OrderBy(x => x))
-                                Console.WriteLine(result);
-                        }
-                        else
-                        {
-                            var query = from appsLocStr in SteamInstallation.Instance.SteamAppsLocations
-                                        let appsLocation = new DirectoryInfo(appsLocStr)
-                                        from manifest in appsLocation.GetFiles(@"appmanifest_*.acf")
-                                        let info = SteamApplicationInfo.FromAppManifest(manifest, appsLocation)
-                                        where info != null
-                                        orderby info.AppId
-                                        select info;
-                            foreach (var applicationInfo in query)
-                                Console.WriteLine(HelperTools.ObjectToConsoleOutput(applicationInfo));
-                        }
-
+                        var query = SteamInstallation.Instance.SteamAppsLocations
+                            .SelectMany(directory => new DirectoryInfo(directory).EnumerateFiles("appmanifest_*.acf"))
+                            .Select(file => SteamApplicationInfo.FromAppManifest(file, file.Directory))
+                            .Where(info => info != null)
+                            .GroupBy(info => info.AppId)
+                            .Where(group => group.Count() == 1)
+                            .OrderBy(group => group.Key);
+                        foreach (var group in query)
+                            Console.WriteLine(_infoSwitch ? HelperTools.ObjectToConsoleOutput(group.Single()) :
+                                group.Key.ToString(CultureInfo.InvariantCulture));
                         break;
 
                     case QueryType.SteamDir:
@@ -93,21 +82,29 @@ namespace SteamHelper
             {
                 return (int)ResultWin32.ERROR_CANCELLED;
             }
+            catch (TimeoutException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return (int)ResultWin32.ERROR_TIMEOUT;
+            }
             catch (FormatException ex)
             {
-                LogWriter.WriteExceptionToLog(ex);
+                Console.Error.WriteLine(ex.Message);
                 return (int)ResultWin32.ERROR_BAD_ARGUMENTS;
             }
             catch (Exception ex)
             {
-                LogWriter.WriteExceptionToLog(ex);
-                return (int)ResultWin32.ERROR_UNEXP_NET_ERR;
+                Console.Error.WriteLine(ex.Message);
+                return (int)ResultWin32.ERROR_FUNCTION_FAILED;
             }
             return (int)ResultWin32.ERROR_SUCCESS;
         }
 
         private static void ProcessCommandlineArguments(IEnumerable<string> args)
         {
+            _appId = 0;
+            _queryType = QueryType.None;
+            _infoSwitch = false;
             foreach (var arg in args)
             {
                 switch (arg.ToLowerInvariant())
@@ -132,9 +129,7 @@ namespace SteamHelper
 
                     case @"/s":
                     case @"/silent":
-                        if (_queryType != QueryType.Uninstall) throw new FormatException(@"/silent must follow the uninstall command");
-                        _silentSwitch = true;
-                        break;
+                        throw new FormatException("Only interactive Steam uninstall is supported.");
 
                     case @"l":
                     case @"list":
@@ -149,7 +144,9 @@ namespace SteamHelper
 
                     default:
                         if (_appId != default(int)) throw new FormatException(@"Multiple AppIDs specified");
-                        if (!int.TryParse(arg, out _appId)) throw new FormatException($@"Unknown argument: {arg}");
+                        if ((_queryType != QueryType.Uninstall && _queryType != QueryType.GetInfo) ||
+                            !int.TryParse(arg, NumberStyles.None, CultureInfo.InvariantCulture, out _appId) ||
+                            _appId <= 0 || arg != _appId.ToString(CultureInfo.InvariantCulture)) throw new FormatException($@"Unknown argument: {arg}");
                         break;
                 }
             }

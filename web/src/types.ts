@@ -1,6 +1,16 @@
 export type ThemeId = "obsidian" | "paper" | "nordic" | "forest";
 export type ViewId = "apps" | "junk" | "recovery" | "settings";
 
+export interface UninstallPlan {
+  command: string;
+  modeLabel: string;
+  willBackupReg: boolean;
+  needsAdminHint: boolean;
+  allowed: boolean;
+  reason: string;
+  token: string;
+}
+
 export interface AppItem {
   id: string;
   name: string;
@@ -27,6 +37,8 @@ export interface AppItem {
   certPublisher: string;
   certValid: boolean | null;
   iconUrl: string;
+  standardPlan?: UninstallPlan | null;
+  silentPlan?: UninstallPlan | null;
 }
 
 export interface JunkItem {
@@ -53,6 +65,7 @@ export interface UninstallAppResult {
   appName: string;
   ok: boolean;
   timedOut: boolean;
+  executionUncertain?: boolean;
   exitCode: number;
   backupPath: string;
   error: string;
@@ -89,6 +102,7 @@ export interface RecoveryItem {
 }
 
 export interface RestoreResult {
+  busy?: boolean;
   ok: boolean;
   dryRun: boolean;
   restored: number;

@@ -1,0 +1,89 @@
+name: Verify Windows portable package
+description: Build, test, round-trip the ZIP and run the real NSIS fixture before upload.
+outputs:
+  sha256:
+    description: SHA-256 of the exact ZIP used for E2E
+    value: ${{ steps.package.outputs.sha256 }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: "8.0.x"
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "24"
+    - uses: pnpm/action-setup@v4
+      with:
+        version: "11.22.0"
+
+    - name: Select .NET 8 and locate or install NSIS 3
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        # Hosted images contain multiple SDKs. setup-dotnet alone may select a newer one.
+        if (-not (Test-Path -LiteralPath global.json)) {
+          '{"sdk":{"version":"8.0.100","rollForward":"latestFeature","allowPrerelease":false}}' |
+            Set-Content -LiteralPath global.json -Encoding utf8NoBOM
+        }
+        if ((dotnet --version) -notmatch '^8\.') { throw 'Expected .NET 8 SDK' }
+        if ((node --version) -notmatch '^v24\.') { throw 'Expected Node.js 24' }
+        if ((pnpm --version) -ne '11.22.0') { throw 'Expected pnpm 11.22.0' }
+
+        function Find-NsisCompiler {
+          foreach ($root in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+            $exe = Join-Path $root 'NSIS\makensis.exe'
+            if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
+          }
+        }
+        $compiler = Find-NsisCompiler
+        if (-not $compiler) {
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $compiler = Find-NsisCompiler
+        }
+        if (-not $compiler -or (& $compiler /VERSION) -notmatch '^v?3\.') {
+          throw 'NSIS 3 compiler unavailable'
+        }
+        "NSIS_EXE=$compiler" >> $env:GITHUB_ENV
+
+    - name: Build BCU helpers, web (frozen install and pnpm build), Host and CLI
+      shell: pwsh
+      env:
+        OU_NO_SIGN: "1"
+      run: |
+        node tools/build.mjs
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Run frontend tests
+      shell: pwsh
+      working-directory: web
+      run: |
+        pnpm test
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Test all three Release x64 projects
+      shell: pwsh
+      run: |
+        dotnet test src/OpenUninstall.Tests/OpenUninstall.Tests.csproj -c Release -p:Platform=x64 -m:1 --nologo -- RunConfiguration.TreatNoTestsAsError=true
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        dotnet test src/OpenUninstall.Host.Tests/OpenUninstall.Host.Tests.csproj -c Release -p:Platform=x64 -m:1 --nologo -- RunConfiguration.TreatNoTestsAsError=true
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        dotnet test src/OpenUninstall.ProviderAudit.Tests/OpenUninstall.ProviderAudit.Tests.csproj -c Release -p:Platform=x64 -m:1 --nologo -- RunConfiguration.TreatNoTestsAsError=true
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Verify ZIP contents and run isolated NSIS E2E from the extracted package
+      id: package
+      shell: pwsh
+      run: ./.github/scripts/Test-PortablePackage.ps1
+
+    - name: Upload only the verified ZIP
+      uses: actions/upload-artifact@v4
+      with:
+        name: OpenUninstall-win-x64-portable
+        path: ${{ runner.temp }}/OpenUninstall-win-x64-portable.zip
+        if-no-files-found: error
+        retention-days: 14
+        compression-level: 0

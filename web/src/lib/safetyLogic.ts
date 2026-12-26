@@ -1,11 +1,40 @@
-import type { AppItem, JunkItem } from "../types";
+import type { AppItem, JunkItem, UninstallPlan } from "../types";
 
 export function isCriticalApp(app: Pick<AppItem, "isProtected" | "riskLevel">): boolean {
   return Boolean(app.isProtected || app.riskLevel === "critical");
 }
 
+export function isOculus(app: AppItem): boolean {
+  return app.source === "Oculus" || app.uninstallerKind === "Oculus";
+}
+
+// The host supplies one plan per requested mode, including any per-app fallback.
+// A critical item forces the whole batch to use its standard plans.
+export function getBatchPlan(apps: AppItem[], requestedSilent: boolean) {
+  const effectiveSilent = requestedSilent && !apps.some(isCriticalApp);
+  const entries = apps.map(app => {
+    const plan = effectiveSilent ? app.silentPlan : app.standardPlan;
+    return { app, plan, reason: planBlockReason(app, plan) };
+  });
+  const blocked = entries.find(entry => entry.reason);
+  const reason = blocked ? `${blocked.app.name} · ${blocked.reason}` : "";
+  return { effectiveSilent, entries, reason };
+}
+
+function planBlockReason(app: AppItem, plan?: UninstallPlan | null) {
+  if (isOculus(app)) return "请在 Meta Quest（Oculus）官方客户端中卸载此应用。";
+  if (plan?.allowed === false) return plan.reason || "宿主已拒绝此卸载计划。";
+  if (!app.id || plan?.allowed !== true || typeof plan.token !== "string" || !plan.token.trim() ||
+      typeof plan.command !== "string" || !plan.command.trim() ||
+      typeof plan.modeLabel !== "string" || !plan.modeLabel.trim() ||
+      typeof plan.willBackupReg !== "boolean" || typeof plan.needsAdminHint !== "boolean") {
+    return "缺少有效的卸载计划，请刷新应用列表并检查桌面宿主版本。";
+  }
+  return "";
+}
+
 export function computeBulkSelectableIds(filtered: AppItem[]): string[] {
-  return filtered.filter((a) => !isCriticalApp(a)).map((a) => a.id);
+  return filtered.filter((a) => !isCriticalApp(a) && !isOculus(a)).map((a) => a.id);
 }
 
 /**
@@ -39,7 +68,7 @@ export function countHiddenSelected(selectedIds: Set<string>, filtered: AppItem[
 
 /**
  * 单选 / Shift 范围选择：
- * - Shift 范围批量连选时，自动跳过范围中间的 critical 高危硬件驱动与受保护系统组件（直接点选该项本身除外）；
+ * - Shift 范围连选跳过高危项与 Oculus，包括端点。高危项只可逐项勾选。
  * - 若锚点已因切换筛选/搜索不在当前可见列表中，自动退化为普通单项切换。
  */
 export function computeRangeSelection(
@@ -51,6 +80,9 @@ export function computeRangeSelection(
   appsById: Map<string, AppItem>
 ): Set<string> {
   const next = new Set(selectedIds);
+  const clicked = appsById.get(clickedId);
+  if (!clicked || !orderedIds.includes(clickedId)) return next;
+  if (shiftKey && (isCriticalApp(clicked) || isOculus(clicked))) return next;
   if (shiftKey && anchorId) {
     const a = orderedIds.indexOf(anchorId);
     const b = orderedIds.indexOf(clickedId);
@@ -59,7 +91,7 @@ export function computeRangeSelection(
       for (let i = start; i <= end; i++) {
         const id = orderedIds[i];
         const app = appsById.get(id);
-        if (id !== clickedId && app && isCriticalApp(app)) continue;
+        if (!app || isCriticalApp(app) || isOculus(app)) continue;
         next.add(id);
       }
       return next;
@@ -70,6 +102,7 @@ export function computeRangeSelection(
   return next;
 }
 
+/** Legacy fixture helper only. Runtime code must use host plans. */
 export interface UninstallCommandPreview {
   command: string;
   modeLabel: string;
@@ -158,8 +191,8 @@ export function reconcileJunkSelection(
   }
 
   const kept = new Set<string>();
-  for (const id of prevSelected) {
-    if (validIds.has(id)) kept.add(id);
+  for (const j of nextItems) {
+    if (j.safetyAllowed && prevSelected.has(j.id)) kept.add(j.id);
   }
   return { nextSelected: kept, nextKnownIds: validIds };
 }

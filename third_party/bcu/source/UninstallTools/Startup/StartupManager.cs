@@ -1,9 +1,12 @@
-﻿using System;
+﻿// SPDX-License-Identifier: Apache-2.0
+// Modified by OpenUninstall (2026): only associate startup commands with their unique deepest installation directory.
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Klocman.Tools;
 using Microsoft.Win32.TaskScheduler;
 using UninstallTools.Properties;
+using UninstallTools.Factory;
 using UninstallTools.Startup.Browser;
 using UninstallTools.Startup.Normal;
 using UninstallTools.Startup.Service;
@@ -28,69 +31,38 @@ namespace UninstallTools.Startup
 
         /// <summary>
         /// Fill in the ApplicationUninstallerEntry.StartupEntries property with a list of related StartupEntry objects.
-        /// Old data is not cleared, only overwritten if necessary.
+        /// Reset assignments before matching the current scan.
         /// </summary>
         /// <param name="allUninstallerEntries">Uninstaller entries to assign to</param>
         /// <param name="allStartupEntries">Startup entries to assign</param>
         public static void AssignStartupEntries(IEnumerable<ApplicationUninstallerEntry> allUninstallerEntries,
             IEnumerable<StartupEntryBase> allStartupEntries)
         {
-            //if (startupEntries == null || uninstallers == null)
-            //    return;
-
             var startups = allStartupEntries.ToList();
             var uninstallers = allUninstallerEntries.ToList();
 
-            if (startups.Count == 0)
-                return;
+            foreach (var entry in uninstallers) entry.StartupEntries = null;
+            if (startups.Count == 0) return;
 
-            foreach (var uninstaller in uninstallers)
+            // Shared helper directories and similar product names do not establish ownership.
+            var candidates = uninstallers.Where(entry => entry.IsInstallLocationValid() &&
+                    !UninstallToolsGlobalConfig.IsKnownFolder(entry.InstallLocation))
+                .OrderByDescending(entry => entry.InstallLocation.Length).ToList();
+            var assigned = new Dictionary<ApplicationUninstallerEntry, List<StartupEntryBase>>();
+            foreach (var startup in startups)
             {
-                var positives = startups.Where(startup =>
-                {
-                    if (startup.ProgramNameTrimmed?.Equals(uninstaller.DisplayNameTrimmed, StringComparison.OrdinalIgnoreCase) == true)
-                        return true;
-
-                    if (startup.CommandFilePath == null)
-                        return false;
-                    
-                    var instLoc = uninstaller.InstallLocation;
-                    if (uninstaller.IsInstallLocationValid() && startup.CommandFilePath.StartsWith(instLoc, StringComparison.OrdinalIgnoreCase))
-                    {
-                        // Don't assign if there are any applications with more specific/deep install locations (same depth is fine)
-                        var instLocations = uninstallers
-                            .Where(e => e.IsInstallLocationValid())
-                            .Select(e => e.InstallLocation)
-                            .Where(i=>startup.CommandFilePath.StartsWith(i, StringComparison.OrdinalIgnoreCase));
-
-                        if (!instLocations.Any(i => i.Length > instLoc.Length))
-                            return true;
-                    }
-
-                    var uninLoc = uninstaller.UninstallerLocation;
-                    if (!string.IsNullOrEmpty(uninLoc) && startup.CommandFilePath.StartsWith(uninLoc, StringComparison.OrdinalIgnoreCase))
-                    {
-                        // Don't assign if there are any applications with more specific/deep install locations (same depth is fine)
-                        var uninLocations = uninstallers
-                            .Where(e => !string.IsNullOrEmpty(e.UninstallerLocation))
-                            .Select(e => e.UninstallerLocation)
-                            .Where(i => startup.CommandFilePath.StartsWith(i, StringComparison.OrdinalIgnoreCase)); 
-
-                        if (!uninLocations.Any(i => i.Length > uninLoc.Length))
-                            return true;
-                    }
-
-                    return false;
-                }).ToList();
-
-                if (positives.Count > 0)
-                    uninstaller.StartupEntries = positives;
+                var owners = candidates.Where(entry =>
+                        ApplicationEntryTools.InDirectory(startup.CommandFilePath, entry.InstallLocation))
+                    .Take(2).ToList();
+                if (owners.Count == 0 || owners.Count == 2 &&
+                    owners[0].InstallLocation.Length == owners[1].InstallLocation.Length) continue;
+                if (!assigned.TryGetValue(owners[0], out var list))
+                    assigned[owners[0]] = list = new List<StartupEntryBase>();
+                list.Add(startup);
             }
+            foreach (var pair in assigned) pair.Key.StartupEntries = pair.Value;
         }
 
-        /// <summary>
-        /// Look for and return all of the startup items present on this computer.
-        /// </summary>
         public static IEnumerable<StartupEntryBase> GetAllStartupItems()
         {
             return Factories.Values.Aggregate(Enumerable.Empty<StartupEntryBase>(),

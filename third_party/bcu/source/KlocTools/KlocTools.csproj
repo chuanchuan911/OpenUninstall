@@ -1,17 +1,27 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
+	<!-- Modified by OpenUninstall (2026), Apache-2.0. Build the non-UI tools and pin WMI support. -->
 	<PropertyGroup>
 		<OutputType>Library</OutputType>
 		<RootNamespace>Klocman</RootNamespace>
+		<UseWindowsForms>false</UseWindowsForms>
+		<DefineConstants>$(DefineConstants);OPENUNINSTALL_HEADLESS</DefineConstants>
 
 		<AssemblyTitle>Common utility methods</AssemblyTitle>
 	</PropertyGroup>
 	
 	<ItemGroup>
-	  <Compile Remove="Sorters\ColumnSorter.cs" />
+		<Compile Remove="Controls\**\*.cs;Forms\**\*.cs;Properties\Resources.Designer.cs" />
+		<Compile Include="Forms\Tools\PremadeDialogs.cs" />
+		<Compile Remove="Extensions\CheckBoxExtension.cs;Extensions\FormsExtensions.cs;Extensions\RichTextBoxExtensions.cs" />
+		<Compile Remove="Subsystems\GlobalHotkeys.cs;Subsystems\HotkeyEntry.cs;Subsystems\WindowHover*.cs" />
+		<Compile Remove="Sorters\ColumnSorter.cs;Tools\SleepControls.cs" />
+		<EmbeddedResource Remove="Controls\**\*.resx;Forms\**\*.resx;Properties\Resources.resx" />
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="System.Management" Version="[8.*,9)" />
+		<!-- System.Drawing.Common for application icons comes from the shared .NET desktop runtime. -->
+		<FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+		<PackageReference Include="System.Management" Version="[8.0.0]" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -20,21 +30,12 @@
 	    <AutoGen>True</AutoGen>
 	    <DependentUpon>Localisation.resx</DependentUpon>
 	  </Compile>
-	  <Compile Update="Properties\Resources.Designer.cs">
-	    <DesignTime>True</DesignTime>
-	    <AutoGen>True</AutoGen>
-	    <DependentUpon>Resources.resx</DependentUpon>
-	  </Compile>
 	</ItemGroup>
 
 	<ItemGroup>
 	  <EmbeddedResource Update="Properties\Localisation.resx">
 	    <Generator>PublicResXFileCodeGenerator</Generator>
 	    <LastGenOutput>Localisation.Designer.cs</LastGenOutput>
-	  </EmbeddedResource>
-	  <EmbeddedResource Update="Properties\Resources.resx">
-	    <Generator>PublicResXFileCodeGenerator</Generator>
-	    <LastGenOutput>Resources.Designer.cs</LastGenOutput>
 	  </EmbeddedResource>
 	</ItemGroup>
 </Project>

@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): match the complete executable name and skip shared names and links.
 */
 
 using System;
@@ -31,7 +32,7 @@ namespace UninstallTools.Junk.Finders.Drive
             {
                 Path.Combine(x, @"Microsoft\Windows\WER\ReportArchive"),
                 Path.Combine(x, @"Microsoft\Windows\WER\ReportQueue")
-            }).Where(Directory.Exists)
+            }).Where(x => JunkPath.IsLocalTree(new DirectoryInfo(x)))
             .ToArray();
         }
 
@@ -39,7 +40,7 @@ namespace UninstallTools.Junk.Finders.Drive
         {
             base.Setup(allUninstallers);
 
-            _werReportPaths = Archives.Attempt(Directory.GetDirectories).SelectMany(x => x).ToArray();
+            _werReportPaths = Archives.Attempt(path => Directory.EnumerateDirectories(path).Take(4096).ToArray()).SelectMany(x => x).ToArray();
         }
 
         public override IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
@@ -47,25 +48,17 @@ namespace UninstallTools.Junk.Finders.Drive
             if (target.SortedExecutables == null || target.SortedExecutables.Length == 0)
                 yield break;
 
-            var appExecutables = target.SortedExecutables.Attempt(Path.GetFileName).ToList();
-
+            var names = UniqueExecutables(target);
             foreach (var reportPath in _werReportPaths)
             {
-                var startIndex = reportPath.LastIndexOf(CrashLabel, StringComparison.InvariantCultureIgnoreCase);
-                if (startIndex <= 0) continue;
-                startIndex += CrashLabel.Length;
+                var folder = Path.GetFileName(reportPath);
+                if (!folder.StartsWith(CrashLabel, StringComparison.OrdinalIgnoreCase)) continue;
+                var end = folder.IndexOf(".exe_", CrashLabel.Length, StringComparison.OrdinalIgnoreCase);
+                if (end < 0 || !names.Contains(folder[CrashLabel.Length..(end + 4)])) continue;
 
-                var count = reportPath.IndexOf('_', startIndex) - startIndex;
-                if (count <= 1) continue;
-
-                var filename = reportPath.Substring(startIndex, count);
-
-                if (appExecutables.Any(x => x.StartsWith(filename, StringComparison.InvariantCultureIgnoreCase)))
-                {
-                    var node = new FileSystemJunk(new DirectoryInfo(reportPath),target, this);
-                    node.Confidence.Add(ConfidenceRecords.ExplicitConnection);
-                    yield return node;
-                }
+                var node = new FileSystemJunk(new DirectoryInfo(reportPath), target, this);
+                node.Confidence.Add(ConfidenceRecords.ProductNamePerfectMatch);
+                yield return node;
             }
         }
 

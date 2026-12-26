@@ -1,222 +1,86 @@
-﻿// Modified by OpenUninstall (2026): validate Chocolatey package identifiers before building uninstall commands and enforce bounded async stdout read + exit timeout.
+﻿// SPDX-License-Identifier: Apache-2.0
+// Modified by OpenUninstall (2026): identify local packages via matching machine manifests, omit shared roots and process junk.
+// Modified by OpenUninstall (2026): report incomplete machine layouts without requiring Chocolatey to be installed.
 using Klocman.Tools;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
-using System.Text;
-using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 using UninstallTools.Properties;
 
 namespace UninstallTools.Factory
 {
     public sealed class ChocolateyFactory : IIndependantUninstallerFactory
     {
-        private static bool GetChocoInfo(out string chocoLocation)
-        {
-            chocoLocation = null;
-            try
-            {
-                var chocoPath = PathTools.GetFullPathOfExecutable("choco.exe");
-                if (string.IsNullOrEmpty(chocoPath)) return false;
-
-                var result = StartProcessAndReadOutput(chocoPath, string.Empty);
-                if (result.StartsWith("Chocolatey", StringComparison.Ordinal))
-                {
-                    chocoLocation = chocoPath;
-                    return true;
-                }
-            }
-            catch (SystemException ex)
-            {
-                Trace.WriteLine("Failed to get Choco info: " + ex);
-            }
-            return false;
-        }
-
-        private static readonly string[] NewlineSeparators = StringTools.NewLineChars.ToArray();
-
         public IList<ApplicationUninstallerEntry> GetUninstallerEntries(ListGenerationProgress.ListGenerationCallback progressCallback)
         {
-            var results = new List<ApplicationUninstallerEntry>();
-
-            // Check on every reload in case Chocolatey was uninstalled since last reload
-            if (!GetChocoInfo(out var chocoFullFilename)) return results;
-            var versionResult = StartProcessAndReadOutput(chocoFullFilename, "--version");
-            if (string.IsNullOrEmpty(versionResult)) return results;
-
-            var versionString = versionResult.Trim();
-            string result;
-            if (Version.TryParse(versionString, out var version))
-            {
-                if (version >= new Version(2, 0, 0))
-                {
-                    result = StartProcessAndReadOutput(chocoFullFilename, @"list -nocolor --detail");
-                }
-                else
-                {
-                    result = StartProcessAndReadOutput(chocoFullFilename, @"list -lo -nocolor --detail");
-                }
-            }
-            else
-            {
-                Trace.WriteLine("Failed to parse Chocolatey version: " + versionString);
-                return results;
-            }
-            
-            if (string.IsNullOrEmpty(result)) return results;
-
-            var re = new System.Text.RegularExpressions.Regex(@"\n\w.+\r\n Title:");
-            var match = re.Match(result);
-            if (!match.Success) return results;
-            var begin = match.Index + 1;
-
-            while (true)
-            {
-                match = match.NextMatch();
-                if (!match.Success) break;
-                var end = match.Index + 1;
-                var info = result.Substring(begin, end - begin);
-                int i = info.IndexOf(' '), j = info.IndexOf("\r\n", StringComparison.Ordinal);
-                var appName = new { name = info.Substring(0, i), version = info.Substring(i + 1, j - i - 1) };
-
-                var kvps = ExtractPackageInformation(info);
-                if (kvps.Count == 0) continue;
-                if (!Regex.IsMatch(appName.name, @"^[a-zA-Z0-9._-]+$")) continue;
-
-                var entry = new ApplicationUninstallerEntry();
-
-                AddInfo(entry, kvps, "Title", (e, s) => e.RawDisplayName = s);
-
-                entry.DisplayVersion = ApplicationEntryTools.CleanupDisplayVersion(appName.version);
-                entry.RatingId = "Choco " + appName.name;
-                entry.UninstallerKind = UninstallerType.Chocolatey;
-
-                AddInfo(entry, kvps, "Summary", (e, s) => e.Comment = s);
-                if (string.IsNullOrEmpty(entry.Comment))
-                {
-                    AddInfo(entry, kvps, "Description", (e, s) => e.Comment = s);
-                    if (string.IsNullOrEmpty(entry.Comment))
-                        AddInfo(entry, kvps, "Tags", (e, s) => e.Comment = s);
-                }
-
-                AddInfo(entry, kvps, "Documentation", (e, s) => e.AboutUrl = s);
-                if (string.IsNullOrEmpty(entry.AboutUrl))
-                {
-                    AddInfo(entry, kvps, "Software Site", (e, s) => e.AboutUrl = s);
-                    if (string.IsNullOrEmpty(entry.AboutUrl))
-                        AddInfo(entry, kvps, "Chocolatey Package Source", (e, s) => e.AboutUrl = s);
-                }
-
-                var psc = new ProcessStartCommand(chocoFullFilename, $"uninstall {appName.name} -y -r");
-
-                entry.UninstallString = psc.ToString();
-
-                if (entry.RawDisplayName == "Chocolatey")
-                    entry.InstallLocation = GetChocoInstallLocation(chocoFullFilename);
-
-                // Prevent chocolatey from trying to run the original uninstaller (it's deleted by now), only remove the package
-                psc.Arguments += " -n --skipautouninstaller";
-                var junk = new Junk.Containers.RunProcessJunk(entry, null, psc, Localisation.ChocolateyFactory_UninstallInChocolateyJunkName);
-                junk.Confidence.Add(Junk.Confidence.ConfidenceRecords.ExplicitConnection);
-                junk.Confidence.Add(4);
-                entry.AdditionalJunk.Add(junk);
-
-                results.Add(entry);
-                begin = end;
-            }
-
-            return results;
+            // Never launch a PATH/CWD executable, even to probe its version. Only inspect the machine installation.
+            var root = Environment.GetEnvironmentVariable("ChocolateyInstall", EnvironmentVariableTarget.Machine)
+                       ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "chocolatey");
+            return ReadInventory(root);
         }
 
-        private static string GetChocoInstallLocation(string chocoFullFilename)
+        private static IList<ApplicationUninstallerEntry> ReadInventory(string root)
         {
-            // The path is C:\ProgramData\chocolatey\bin\choco.exe OR C:\ProgramData\chocolatey\choco.exe
-            var chocoLocation = Path.GetDirectoryName(chocoFullFilename);
-            if (chocoLocation != null && chocoLocation.EndsWith(@"\bin", StringComparison.OrdinalIgnoreCase))
-                return chocoLocation.Substring(0, chocoLocation.Length - 4);
-            return chocoLocation;
-        }
+            var entries = new InventoryResult();
+            var status = FactoryTools.InspectLocalPath(root);
+            if (status == FactoryTools.LocalPathStatus.Missing) return entries;
+            if (status != FactoryTools.LocalPathStatus.Present) return new InventoryResult { IsIncomplete = true };
+            var lib = Path.Combine(root, "lib");
+            var executable = Path.Combine(root, "bin", "choco.exe");
+            if (!FactoryTools.IsLocalWithoutLinks(executable)) executable = Path.Combine(root, "choco.exe");
+            if (!FactoryTools.IsLocalWithoutLinks(executable) || !File.Exists(executable) ||
+                !FactoryTools.IsLocalWithoutLinks(lib) || !Directory.Exists(lib))
+                return new InventoryResult { IsIncomplete = true };
 
-        private static void AddInfo(ApplicationUninstallerEntry target, Dictionary<string, string> source,
-            string key, Action<ApplicationUninstallerEntry, string> setter)
-        {
-            if (source.TryGetValue(key, out var val))
+            foreach (var dir in Directory.EnumerateDirectories(lib))
             {
+                var id = Path.GetFileName(dir);
+                if (!FactoryTools.IsPackageId(id) || id.Contains('+') || id.Equals("all", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var package = Path.Combine(dir, id + ".nuspec");
+                var archive = Path.Combine(dir, id + ".nupkg");
+                if (!FactoryTools.IsLocalWithoutLinks(package) || !FactoryTools.IsLocalWithoutLinks(archive) ||
+                    !File.Exists(archive)) continue;
                 try
                 {
-                    setter(target, val);
+                    using var reader = XmlReader.Create(package, new XmlReaderSettings
+                    {
+                        DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 4 * 1024 * 1024
+                    });
+                    var document = XElement.Load(reader);
+                    var ns = document.Name.Namespace;
+                    var metadata = document.Element(ns + "metadata");
+                    string Value(string field) => metadata?.Element(ns + field)?.Value.Trim();
+                    if (!string.Equals(Value("id"), id, StringComparison.OrdinalIgnoreCase) ||
+                        string.IsNullOrEmpty(Value("version"))) continue;
+                    var manager = id.Equals("chocolatey", StringComparison.OrdinalIgnoreCase);
+                    var entry = new ApplicationUninstallerEntry
+                    {
+                        RawDisplayName = string.IsNullOrEmpty(Value("title")) ? id : Value("title"),
+                        DisplayVersion = ApplicationEntryTools.CleanupDisplayVersion(Value("version")),
+                        RatingId = "Choco " + id,
+                        UninstallerKind = UninstallerType.Chocolatey,
+                        Comment = Value("summary") ?? Value("description"),
+                        AboutUrl = Value("projectUrl"),
+                        IsProtected = manager,
+                        IsValid = true,
+                        UninstallString = manager ? null : new ProcessStartCommand(executable, $"uninstall {id} -y -r").ToString()
+                    };
+                    if (!manager) FactoryTools.RecordPackageCommand(entry);
+                    entries.Add(entry);
                 }
-                catch (SystemException ex)
+                catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
                 {
-                    Trace.WriteLine(@"Exception while extracting info from choco: " + ex.Message);
+                    Trace.WriteLine(ex.Message);
                 }
             }
-        }
-
-        private static Dictionary<string, string> ExtractPackageInformation(string result)
-        {
-            // Parse the console output into lines, then into key-value pairs
-            var lines = result.Split(NewlineSeparators, StringSplitOptions.RemoveEmptyEntries)
-                .Where(x => x.Length > 2 && x[0] == ' ' && x[1] != ' ' && x.Contains(": "))
-                .Select(x => x.TrimStart())
-                .SelectMany(x => x.Split(new[] { " | " }, StringSplitOptions.None));
-
-            var kvps = new Dictionary<string, string>();
-            foreach (var line in lines)
-            {
-                var i = line.IndexOf(": ", StringComparison.Ordinal);
-                if (i <= 0) continue;
-
-                var key = line.Substring(0, i);
-                var val = line.Substring(i + 2);
-                if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(val)) continue;
-
-                kvps.Add(key, val);
-            }
-
-            return kvps;
+            return entries;
         }
 
         public bool IsEnabled() => UninstallToolsGlobalConfig.ScanChocolatey;
         public string DisplayName => Localisation.Progress_AppStores_Chocolatey;
-
-        private static string StartProcessAndReadOutput(string filename, string args)
-        {
-            try
-            {
-                using (var process = Process.Start(new ProcessStartInfo(filename, args)
-                {
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = false,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.Default
-                }))
-                {
-                    if (process == null) return null;
-                    var sw = Stopwatch.StartNew();
-                    var readTask = process.StandardOutput.ReadToEndAsync();
-                    var completed = readTask.Wait(15000);
-                    var remainingMs = (int)Math.Max(100, 15000 - sw.ElapsedMilliseconds);
-                    var exited = completed && process.WaitForExit(remainingMs);
-                    if (!exited)
-                    {
-                        try { process.Kill(entireProcessTree: true); } catch { }
-                        try { readTask.Wait(500); } catch { }
-                        Trace.WriteLine($"[Chocolatey] Timed out running {filename} {args} after {sw.ElapsedMilliseconds}ms");
-                        return null;
-                    }
-                    Trace.WriteLine($"[Performance] Running command {filename} {args} took {sw.ElapsedMilliseconds}ms");
-                    return readTask.GetAwaiter().GetResult();
-                }
-            }
-            catch (Exception ex)
-            {
-                Trace.WriteLine($"[Chocolatey] Failed running {filename} {args}: {ex.Message}");
-                return null;
-            }
-        }
     }
 }

@@ -1,11 +1,11 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): require a drive-qualified path in the default audio policy record.
 */
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using Klocman.Extensions;
 using Klocman.Tools;
@@ -15,40 +15,17 @@ using UninstallTools.Properties;
 
 namespace UninstallTools.Junk.Finders.Registry
 {
-    public class AudioPolicyConfigScanner : IJunkCreator
+    public class AudioPolicyConfigScanner : JunkCreatorBase
     {
         private static readonly string AudioPolicyConfigSubkey = @"Microsoft\Internet Explorer\LowRegistry\Audio\PolicyConfig\PropertyStore";
 
-        public void Setup(ICollection<ApplicationUninstallerEntry> allUninstallers)
-        {
-        }
-
-        public IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
+        public override IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
         {
             var returnList = new List<IJunkResult>();
 
             if (string.IsNullOrEmpty(target.InstallLocation))
                 return returnList;
             
-            string pathRoot;
-
-            try
-            {
-                pathRoot = Path.GetPathRoot(target.InstallLocation) ?? throw new ArgumentException("No path root for " + target.InstallLocation);
-            }
-            catch (SystemException ex)
-            {
-                Trace.WriteLine(ex);
-                return returnList;
-            }
-
-            var unrootedLocation = pathRoot.Length >= 1
-                ? target.InstallLocation.Replace(pathRoot, string.Empty)
-                : target.InstallLocation;
-
-            if (string.IsNullOrEmpty(unrootedLocation.Trim()))
-                return returnList;
-
             using (var key = RegistryTools.OpenRegistryKey(Path.Combine(SoftwareRegKeyScanner.KeyCu, AudioPolicyConfigSubkey)))
             {
                 if (key == null)
@@ -61,8 +38,7 @@ namespace UninstallTools.Junk.Finders.Registry
                         if (subKey == null) continue;
 
                         var defVal = subKey.GetStringSafe(null);
-                        if (defVal != null &&
-                            defVal.Contains(unrootedLocation, StringComparison.InvariantCultureIgnoreCase))
+                        if (OwnsPath(target, GetExecutablePath(defVal)))
                         {
                             var junk = new RegistryKeyJunk(subKey.Name, target, this);
                             junk.Confidence.Add(ConfidenceRecords.ExplicitConnection);
@@ -75,6 +51,15 @@ namespace UninstallTools.Junk.Finders.Registry
             return returnList;
         }
 
-        public string CategoryName => Localisation.Junk_AudioPolicy_GroupName;
+        private static string GetExecutablePath(string record)
+        {
+            if (string.IsNullOrWhiteSpace(record)) return null;
+            // A device path with no drive mapping is insufficient evidence, even when its suffix matches.
+            var path = record.Split('%', 2)[0];
+            if (path.StartsWith(@"\??\", StringComparison.Ordinal)) path = path[4..];
+            return path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? path : null;
+        }
+
+        public override string CategoryName => Localisation.Junk_AudioPolicy_GroupName;
     }
 }

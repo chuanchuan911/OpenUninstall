@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): skip reparse points in executable and uninstaller discovery.
 */
 
 using System;
@@ -55,7 +56,7 @@ namespace UninstallTools.Factory.InfoAdders
                     return;
             }*/
 
-            if (!Directory.Exists(target.InstallLocation))
+            if (!Directory.Exists(target.InstallLocation) || !FactoryTools.IsLocalWithoutLinks(target.InstallLocation))
                 return;
 
             var trimmedDispName = target.DisplayNameTrimmed;
@@ -85,6 +86,7 @@ namespace UninstallTools.Factory.InfoAdders
             {
                 try
                 {
+                    if ((subdir.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                     var subName = subdir.Name;
                     if (subName.StartsWithAny(BinaryDirectoryNames, StringComparison.OrdinalIgnoreCase))
                     {
@@ -115,7 +117,7 @@ namespace UninstallTools.Factory.InfoAdders
                 otherSubdirs.AddRange(maybeSubdirs);
 
             // 7-Zip console application. Sometimes causes bad display data if it's picked as the most likely executable. No effect on real 7-Zip entries.
-            results.RemoveAll(x => string.Equals(x.Name, "7z.exe", StringComparison.OrdinalIgnoreCase));
+            results.RemoveAll(x => (x.Attributes & FileAttributes.ReparsePoint) != 0 || string.Equals(x.Name, "7z.exe", StringComparison.OrdinalIgnoreCase));
 
             return new ScanDirectoryResult(results, binSubdirs, otherSubdirs);
         }

@@ -1,13 +1,12 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): require an exact name and exclusively owned message files.
 */
 
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Klocman.Extensions;
-using Klocman.Tools;
 using UninstallTools.Junk.Confidence;
 using UninstallTools.Junk.Containers;
 using UninstallTools.Properties;
@@ -20,8 +19,6 @@ namespace UninstallTools.Junk.Finders.Registry
         {
             if (string.IsNullOrEmpty(target.InstallLocation)) yield break;
 
-            var otherUninstallers = GetOtherUninstallers(target).ToList();
-
             using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
                 @"SYSTEM\CurrentControlSet\Services\EventLog\Application"))
             {
@@ -29,8 +26,7 @@ namespace UninstallTools.Junk.Finders.Registry
 
                 var query = from name in key.GetSubKeyNames()
                     let m = ConfidenceGenerators.MatchStringToProductName(target, name)
-                    where m >= 0 && m < 3
-                    //orderby m ascending
+                    where m == 0
                     select name;
 
                 foreach (var result in query)
@@ -38,20 +34,18 @@ namespace UninstallTools.Junk.Finders.Registry
                     using (var subkey = key.OpenSubKey(result))
                     {
                         var exePath = subkey?.GetStringSafe("EventMessageFile");
-                        if (string.IsNullOrEmpty(exePath) || !PathTools.SubPathIsInsideBasePath(target.InstallLocation, Path.GetDirectoryName(exePath), true, false)) continue;
+                        if (!OwnsMessageFiles(target, exePath)) continue;
 
                         var node = new RegistryKeyJunk(subkey.Name, target, this);
-                        // Already matched names above
                         node.Confidence.Add(ConfidenceRecords.ProductNamePerfectMatch);
-
-                        if (otherUninstallers.Any(x => PathTools.SubPathIsInsideBasePath(x.InstallLocation, Path.GetDirectoryName(exePath), true, false)))
-                            node.Confidence.Add(ConfidenceRecords.DirectoryStillUsed);
-
                         yield return node;
                     }
                 }
             }
         }
+
+        private bool OwnsMessageFiles(ApplicationUninstallerEntry target, string paths) =>
+            !string.IsNullOrEmpty(paths) && paths.Split(';').All(file => OwnsPath(target, file));
 
         public override string CategoryName => Localisation.Junk_EventLog_GroupName;
     }

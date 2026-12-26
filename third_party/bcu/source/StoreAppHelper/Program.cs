@@ -1,6 +1,8 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): report timeout, protection and cancellation distinctly and never parse success from exception text.
+    Modified by OpenUninstall (2026): finish each successful query with its record count.
 */
 
 using System;
@@ -12,7 +14,7 @@ namespace StoreAppHelper
 {
     internal static class Program
     {
-        [STAThread]
+        [MTAThread]
         private static int Main(string[] args)
         {
             if (args.Length == 0)
@@ -25,18 +27,23 @@ namespace StoreAppHelper
                 try
                 {
                     var result = AppManager.QueryApps();
+                    var count = 0;
                     foreach (var app in result)
+                    {
                         Console.WriteLine(HelperTools.ObjectToConsoleOutput(app));
+                        count++;
+                    }
+                    Console.WriteLine(FormattableString.Invariant($"#OU-Store-v1 {count}"));
                     return (int)ResultWin32.ERROR_SUCCESS;
                 }
                 catch (IOException ex)
                 {
-                    LogWriter.WriteExceptionToLog(ex);
-                    return (int)HelperTools.ExtractHrefCode(ex);
+                    Console.Error.WriteLine(ex.Message);
+                    return ex.HResult != 0 ? ex.HResult : (int)ResultWin32.ERROR_FUNCTION_FAILED;
                 }
                 catch (Exception ex)
                 {
-                    LogWriter.WriteExceptionToLog(ex);
+                    Console.Error.WriteLine(ex.Message);
                     return (int)ResultWin32.ERROR_FUNCTION_FAILED;
                 }
             }
@@ -48,13 +55,27 @@ namespace StoreAppHelper
                     AppManager.UninstallApp(args[1]);
                     return (int)ResultWin32.ERROR_SUCCESS;
                 }
+                catch (OperationCanceledException)
+                {
+                    return (int)ResultWin32.ERROR_CANCELLED;
+                }
+                catch (TimeoutException)
+                {
+                    return (int)ResultWin32.ERROR_TIMEOUT;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    return (int)ResultWin32.ERROR_ACCESS_DENIED;
+                }
                 catch (IOException ex)
                 {
-                    return (int)HelperTools.ExtractHrefCode(ex);
+                    Console.Error.WriteLine(ex.Message);
+                    return ex.HResult != 0 ? ex.HResult : (int)ResultWin32.ERROR_FUNCTION_FAILED;
                 }
                 catch (Exception ex)
                 {
-                    LogWriter.WriteExceptionToLog(ex);
+                    Console.Error.WriteLine(ex.Message);
                     return (int)ResultWin32.ERROR_FUNCTION_FAILED;
                 }
             }

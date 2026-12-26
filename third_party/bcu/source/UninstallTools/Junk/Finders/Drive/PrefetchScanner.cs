@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2020 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): validate prefetch suffixes and keep basename-only matches manual.
 */
 
 using System;
@@ -8,7 +9,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using Klocman.Extensions;
 using Klocman.Tools;
 using UninstallTools.Junk.Confidence;
 using UninstallTools.Junk.Containers;
@@ -26,16 +26,16 @@ namespace UninstallTools.Junk.Finders.Drive
             try
             {
                 var prefetchDir = Path.Combine(WindowsTools.GetEnvironmentPath(Klocman.Native.CSIDL.CSIDL_WINDOWS), "Prefetch");
-                if (!Directory.Exists(prefetchDir)) return;
+                if (!JunkPath.IsLocalTree(new DirectoryInfo(prefetchDir))) return;
 
-                _pfFiles = Directory.GetFiles(prefetchDir)
+                _pfFiles = Directory.EnumerateFiles(prefetchDir, "*.pf").Take(8192)
                     .Where(x => x.EndsWith(".pf", StringComparison.OrdinalIgnoreCase))
                     .Select(
                         fullPath =>
                         {
                             var fileName = Path.GetFileName(fullPath);
                             var i = fileName.LastIndexOf('-');
-                            if (i < 0) return null;
+                            if (i <= 0 || fileName.Length - i != 12 || !fileName.Substring(i + 1, 8).All(char.IsAsciiHexDigit)) return null;
                             var appFilename = fileName.Substring(0, i);
                             if (!appFilename.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return null;
                             return new { fullPath, appFilename };
@@ -54,34 +54,15 @@ namespace UninstallTools.Junk.Finders.Drive
             var results = new List<IJunkResult>();
             if (_pfFiles == null || target.SortedExecutables == null || target.SortedExecutables.Length == 0) return results;
 
-            var targetExeNames = target.SortedExecutables
-                .Attempt(Path.GetFileName)
-                .Where(x => !string.IsNullOrEmpty(x))
-                .Select(x => x.ToLowerInvariant())
-                .ToList();
-
-            var pfFileHits = targetExeNames
-                .SelectMany(fileName => _pfFiles[fileName]
-                .Select(fullPath => new { fileName, fullPath }))
-                .ToList();
-
-            var usedByOthers = AllUninstallers
-                .Where(x => x != target)
-                .SelectMany(x => x.SortedExecutables ?? Enumerable.Empty<string>())
-                .Attempt(Path.GetFileName)
-                .Where(x => !string.IsNullOrEmpty(x))
-                .Select(x => x.ToLowerInvariant());
-            var usedByOthersLookup = new HashSet<string>(usedByOthers);
-
-            foreach (var pfHit in pfFileHits)
+            foreach (var fileName in UniqueExecutables(target))
             {
-                var node = new FileSystemJunk(new FileInfo(pfHit.fullPath), target, this);
-                node.Confidence.Add(ConfidenceRecords.ExplicitConnection);
-                if (usedByOthersLookup.Contains(pfHit.fileName))
-                    node.Confidence.Add(ConfidenceRecords.UsedBySimilarNamedApp);
-                results.Add(node);
+                foreach (var path in _pfFiles[fileName.ToLowerInvariant()])
+                {
+                    var node = new FileSystemJunk(new FileInfo(path), target, this);
+                    node.Confidence.Add(ConfidenceRecords.ProductNamePerfectMatch);
+                    results.Add(node);
+                }
             }
-
             return results;
         }
 

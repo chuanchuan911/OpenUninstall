@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2018 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): propagate worker exceptions and cancellation after joins without crashing the host.
 */
 
 using System;
@@ -8,6 +9,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
+using System.Runtime.ExceptionServices;
 
 namespace UninstallTools
 {
@@ -43,7 +45,7 @@ namespace UninstallTools
 
             void OnItemDone(string itemName)
             {
-                progressCallback(new ListGenerationProgress(progress++, totalCount, itemName));
+                progressCallback(new ListGenerationProgress(Interlocked.Increment(ref progress), totalCount, itemName));
             }
 
             foreach (var itemBucket in dataBuckets)
@@ -62,7 +64,7 @@ namespace UninstallTools
                     var worker = new Thread(WorkerThread)
                     {
                         Name = nameof(ThreadedWorkSpreader<TData, TState>) + "_worker",
-                        IsBackground = false
+                        IsBackground = true
                     };
                     var workerData = new WorkerData(workerItems, worker, OnItemDone, StateGenerator(itemBucket));
                     _workers.Add(workerData);
@@ -74,14 +76,9 @@ namespace UninstallTools
         public IEnumerable<TState> Join()
         {
             foreach (var workerData in _workers)
-                try
-                {
-                    workerData.Worker.Join();
-                }
-                catch (Exception ex)
-                {
-                    Trace.WriteLine("Exception in worker thread: " + ex);
-                }
+                workerData.Worker.Join();
+            foreach (var workerData in _workers)
+                workerData.Failure?.Throw();
 
             return _workers.Select(x => x.State);
         }
@@ -90,18 +87,17 @@ namespace UninstallTools
         {
             if (obj is not WorkerData workerInterface) throw new ArgumentException(@"obj is not WorkerData", nameof(obj));
 
-            foreach (var data in workerInterface.Input)
+            try
             {
-                try
+                foreach (var data in workerInterface.Input)
                 {
                     workerInterface.OnInputItemDone(DataNameGetter?.Invoke(data) ?? data?.ToString());
+                    WorkLogic.Invoke(data, workerInterface.State);
                 }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-
-                WorkLogic.Invoke(data, workerInterface.State);
+            }
+            catch (Exception ex)
+            {
+                workerInterface.Failure = ExceptionDispatchInfo.Capture(ex);
             }
         }
 
@@ -115,6 +111,7 @@ namespace UninstallTools
                 State = state;
             }
 
+            public ExceptionDispatchInfo Failure { get; set; }
             public List<TData> Input { get; }
             public Thread Worker { get; }
             public Action<string> OnInputItemDone { get; }

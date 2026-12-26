@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): limit uninstaller artifacts to owned files and private directories.
 */
 
 using System;
@@ -16,8 +17,11 @@ namespace UninstallTools.Junk.Finders.Drive
     {
         public override IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
         {
-            if (!File.Exists(target.UninstallerFullFilename))
-                yield break;
+            if (!OwnsPath(target, target.UninstallerFullFilename)) yield break;
+            var file = new FileInfo(target.UninstallerFullFilename);
+            if (!JunkPath.IsLocalTree(file) || (file.Attributes & FileAttributes.System) != 0) yield break;
+            if (target.UninstallerKind != UninstallerType.Msiexec &&
+                !file.Extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)) yield break;
 
             FileSystemJunk result;
 
@@ -26,26 +30,23 @@ namespace UninstallTools.Junk.Finders.Drive
                 case UninstallerType.InstallShield:
                     var dirPath = Path.GetDirectoryName(target.UninstallerFullFilename);
 
-                    if (dirPath == null) yield break;
+                    if (dirPath == null || JunkPath.IsProtected(dirPath)) yield break;
 
                     var targetDir = new DirectoryInfo(dirPath);
+                    if (UninstallToolsGlobalConfig.IsSystemDirectory(targetDir)) yield break;
                     result = new FileSystemJunk(targetDir, target, this);
                     break;
-                    
+
                 case UninstallerType.InnoSetup:
                 case UninstallerType.Nsis:
-                    result = new FileSystemJunk(new FileInfo(target.UninstallerFullFilename), target, this);
+                    result = new FileSystemJunk(file, target, this);
                     break;
 
                 case UninstallerType.Msiexec:
-                    if(target.UninstallerFullFilename.EndsWith("msiexec.exe", StringComparison.OrdinalIgnoreCase))
+                    if (!target.UninstallerFullFilename.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
                         yield break;
 
-                    var path = new FileInfo(target.UninstallerFullFilename);
-                    if ((path.Attributes & FileAttributes.System) == FileAttributes.System)
-                        yield break;
-
-                    result = new FileSystemJunk(path, target, this);
+                    result = new FileSystemJunk(file, target, this);
                     break;
 
                 default:

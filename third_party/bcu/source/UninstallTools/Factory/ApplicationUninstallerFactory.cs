@@ -2,9 +2,12 @@
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
     Modified by OpenUninstall (2026): support FastStartupMode to defer eager MSI component lookup and avoid redundant InfoAdder pass when ScanDrives is disabled.
+    Modified by OpenUninstall (2026): coalesce duplicates in a single batch, isolate managed installations, restrict cache reuse to presentation.
+    Modified by OpenUninstall (2026): report incomplete discovery sources to the caller after joining this scan's workers.
 */
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -24,11 +27,34 @@ namespace UninstallTools.Factory
         private static readonly InfoAdderManager InfoAdder = new();
 
         public static IList<ApplicationUninstallerEntry> GetUninstallerEntries(ListGenerationProgress.ListGenerationCallback callback)
+            => GetUninstallerEntries(callback, null);
+
+        /// <summary>
+        /// Report each incomplete inventory source once on the calling thread. Its surviving entries
+        /// remain available for display, but their absence cannot establish a successful removal.
+        /// </summary>
+        public static IList<ApplicationUninstallerEntry> GetUninstallerEntries(ListGenerationProgress.ListGenerationCallback callback,
+            Action<Type> onIncomplete)
+            => CollectInventory(record => Scan(callback, record), onIncomplete);
+
+        private static IList<ApplicationUninstallerEntry> CollectInventory(
+            Func<Action<Type>, IList<ApplicationUninstallerEntry>> discover, Action<Type> onIncomplete)
+        {
+            if (onIncomplete == null) return discover(null);
+            var incomplete = new ConcurrentDictionary<Type, byte>();
+            var rows = discover(source => incomplete.TryAdd(source, 0));
+            foreach (var source in incomplete.Keys)
+                onIncomplete(source);
+            return rows;
+        }
+
+        private static IList<ApplicationUninstallerEntry> Scan(ListGenerationProgress.ListGenerationCallback callback, Action<Type> record)
         {
             const int totalStepCount = 8;
             var currentStep = 1;
 
-            var concurrentFactory = new ConcurrentApplicationFactory(GetMiscUninstallerEntries);
+            var concurrentFactory = new ConcurrentApplicationFactory(progress => GetMiscUninstallerEntries(progress,
+                GetFactoryTypes(), UninstallToolsGlobalConfig.FastStartupMode, record));
 
             try
             {
@@ -56,20 +82,18 @@ namespace UninstallTools.Factory
                         Localisation.Progress_Registry);
                     callback(regProgress);
 
-                    var sw = Stopwatch.StartNew();
                     var registryFactory = new RegistryFactory(msiProducts);
-                    registryResults = registryFactory.GetUninstallerEntries(report =>
+                    registryResults = ReadFactory(registryFactory, report =>
                     {
                         regProgress.Inner = report;
                         callback(regProgress);
-                    });
-                    Trace.WriteLine($"[Performance] Factory {nameof(RegistryFactory)} took {sw.ElapsedMilliseconds}ms to finish");
+                    }, record);
 
                     // Fill in install llocations for DirectoryFactory to improve speed and quality of results
                     if (UninstallToolsGlobalConfig.ScanDrives || !UninstallToolsGlobalConfig.FastStartupMode)
                     {
                         if (UninstallToolsGlobalConfig.UninstallerFactoryCache != null)
-                            ApplyCache(registryResults, UninstallToolsGlobalConfig.UninstallerFactoryCache, InfoAdder);
+                            ApplyCache(registryResults, UninstallToolsGlobalConfig.UninstallerFactoryCache);
 
                         var installLocStep = currentStep++;
                         var installLocAddProgress = new ListGenerationProgress(installLocStep, totalStepCount, Localisation.Progress_GatherUninstallerInfo);
@@ -101,14 +125,12 @@ namespace UninstallTools.Factory
                     var driveProgress = new ListGenerationProgress(currentStep++, totalStepCount, Localisation.Progress_DriveScan);
                     callback(driveProgress);
 
-                    var sw = Stopwatch.StartNew();
                     var driveFactory = new DirectoryFactory(registryResults);
-                    driveResults = driveFactory.GetUninstallerEntries(report =>
+                    driveResults = ReadFactory(driveFactory, report =>
                     {
                         driveProgress.Inner = report;
                         callback(driveProgress);
-                    });
-                    Trace.WriteLine($"[Performance] Factory {nameof(DirectoryFactory)} took {sw.ElapsedMilliseconds}ms to finish");
+                    }, record);
                 }
                 else
                 {
@@ -143,7 +165,7 @@ namespace UninstallTools.Factory
 
                 // Fill in any missing information -------------------------------------------------------------------------
                 if (UninstallToolsGlobalConfig.UninstallerFactoryCache != null)
-                    ApplyCache(mergedResults, UninstallToolsGlobalConfig.UninstallerFactoryCache, InfoAdder);
+                    ApplyCache(mergedResults, UninstallToolsGlobalConfig.UninstallerFactoryCache);
 
                 var infoAddStep = currentStep++;
                 var infoAddProgress = new ListGenerationProgress(infoAddStep, totalStepCount, Localisation.Progress_GeneratingInfo);
@@ -236,11 +258,17 @@ namespace UninstallTools.Factory
         internal static void MergeResults(ICollection<ApplicationUninstallerEntry> baseEntries,
             ICollection<ApplicationUninstallerEntry> newResults, ListGenerationProgress.ListGenerationCallback progressCallback)
         {
-            var newToAdd = new List<ApplicationUninstallerEntry>();
             var progress = 0;
             foreach (var entry in newResults)
             {
                 progressCallback?.Invoke(new ListGenerationProgress(progress++, newResults.Count, null));
+
+                // A portable scan must not create a second uninstall route into a managed installation.
+                if (entry.IsOrphaned && !ApplicationEntryTools.IsProvider(entry) &&
+                    baseEntries.Any(x => ApplicationEntryTools.IsProvider(x) && !string.IsNullOrEmpty(x.InstallLocation) &&
+                        (string.Equals(x.InstallLocation, entry.InstallLocation, StringComparison.OrdinalIgnoreCase) ||
+                         ApplicationEntryTools.InDirectory(entry.InstallLocation, x.InstallLocation) ||
+                         ApplicationEntryTools.InDirectory(x.InstallLocation, entry.InstallLocation)))) continue;
 
                 var matchedEntry = baseEntries.Select(x => new { x, score = ApplicationEntryTools.AreEntriesRelated(x, entry) })
                     .Where(x => x.score >= 1)
@@ -250,31 +278,28 @@ namespace UninstallTools.Factory
 
                 if (matchedEntry != null)
                 {
-                    // Prevent setting incorrect UninstallerType
-                    if (matchedEntry.UninstallPossible)
-                        entry.UninstallerKind = UninstallerType.Unknown;
-
                     InfoAdder.CopyMissingInformation(matchedEntry, entry);
                     continue;
                 }
 
                 // If the entry failed to match to anything, add it to the base results as new
-                newToAdd.Add(entry);
+                baseEntries.Add(entry);
             }
-
-            foreach (var newEntry in newToAdd)
-                baseEntries.Add(newEntry);
         }
 
-        private static void ApplyCache(ICollection<ApplicationUninstallerEntry> baseEntries, ApplicationUninstallerFactoryCache cache, InfoAdderManager infoAdder)
+        private static void ApplyCache(ICollection<ApplicationUninstallerEntry> baseEntries, ApplicationUninstallerFactoryCache cache)
         {
             var hits = 0;
             foreach (var entry in baseEntries)
             {
                 var matchedEntry = cache.TryGetCachedItem(entry);
-                if (matchedEntry != null)
+                // Cache is a presentation optimisation. Never restore a command, identity, location or junk.
+                if (matchedEntry != null && entry.UninstallerKind == matchedEntry.UninstallerKind &&
+                    entry.RegistryPath == matchedEntry.RegistryPath && entry.InstallLocation == matchedEntry.InstallLocation &&
+                    entry.DisplayVersion == matchedEntry.DisplayVersion && entry.UninstallString == matchedEntry.UninstallString)
                 {
-                    infoAdder.CopyMissingInformation(entry, matchedEntry);
+                    entry.IconBitmap ??= matchedEntry.IconBitmap;
+                    if (entry.EstimatedSize.GetKbSize() <= 0) entry.EstimatedSize = matchedEntry.EstimatedSize;
                     hits++;
                 }
                 else
@@ -285,51 +310,94 @@ namespace UninstallTools.Factory
             Trace.WriteLine($@"Cache hits: {hits}/{baseEntries.Count}");
         }
 
-        private static List<ApplicationUninstallerEntry> GetMiscUninstallerEntries(ListGenerationProgress.ListGenerationCallback progressCallback)
+        private static IEnumerable<Type> GetFactoryTypes()
         {
-            var otherResults = new List<ApplicationUninstallerEntry>();
+            // The best-effort extension search skips assemblies that fail to load. Never let that
+            // turn a load failure in our own assembly into a scan without any built-in providers.
+            var contract = typeof(IIndependantUninstallerFactory);
+            var builtIn = contract.Assembly.GetTypes().Where(t => t.IsClass && !t.IsAbstract && contract.IsAssignableFrom(t));
+            var extensions = AppDomain.CurrentDomain.GetAssemblies().Where(a => a != contract.Assembly).ToArray();
+            return builtIn.Concat(ReflectionTools.GetTypesImplementingBase<IIndependantUninstallerFactory>(extensions))
+                .Where(t => !t.ContainsGenericParameters);
+        }
 
-            var miscFactories = ReflectionTools.GetTypesImplementingBase<IIndependantUninstallerFactory>()
-                .Attempt(Activator.CreateInstance)
-                .Cast<IIndependantUninstallerFactory>()
-                .Where(x => x.IsEnabled())
-                .ToList();
-
-            if (UninstallToolsGlobalConfig.FastStartupMode && miscFactories.Count > 1)
+        private static IList<ApplicationUninstallerEntry> ReadFactory(IUninstallerFactory factory,
+            ListGenerationProgress.ListGenerationCallback progress, Action<Type> record)
+        {
+            var source = factory.GetType();
+            var progressFailed = false;
+            void Report(ListGenerationProgress report)
             {
-                var tasks = miscFactories.Select(kvp => Task.Run(() =>
-                {
-                    try
-                    {
-                        var sw = Stopwatch.StartNew();
-                        var res = kvp.GetUninstallerEntries(null);
-                        Trace.WriteLine($"[Performance] Factory {kvp.GetType().Name} took {sw.ElapsedMilliseconds}ms to finish");
-                        return res;
-                    }
-                    catch (Exception ex)
-                    {
-                        PremadeDialogs.GenericError(ex);
-                        return (IList<ApplicationUninstallerEntry>)Array.Empty<ApplicationUninstallerEntry>();
-                    }
-                })).ToArray();
-                Task.WaitAll(tasks);
-                foreach (var t in tasks)
-                    MergeResults(otherResults, t.Result, null);
-                return otherResults;
+                try { progress(report); }
+                catch { progressFailed = true; throw; }
             }
 
-            var progress = 0;
-            foreach (var kvp in miscFactories)
+            IList<ApplicationUninstallerEntry> rows;
+            try
             {
-                progressCallback(new ListGenerationProgress(progress++, miscFactories.Count, kvp.DisplayName));
+                var sw = Stopwatch.StartNew();
+                rows = factory.GetUninstallerEntries(progress == null ? null : Report);
+                Trace.WriteLine($"[Performance] Factory {source.Name} took {sw.ElapsedMilliseconds}ms to finish");
+            }
+            // Keep caller exceptions and the legacy registry/drive failure contract intact.
+            catch (Exception ex) when (ex is not OperationCanceledException && !progressFailed &&
+                (record != null || factory is IIndependantUninstallerFactory))
+            {
+                PremadeDialogs.GenericError(ex);
+                rows = null;
+            }
+
+            if (rows == null || rows is InventoryResult { IsIncomplete: true })
+                record?.Invoke(source);
+            return rows ?? Array.Empty<ApplicationUninstallerEntry>();
+        }
+
+        private static List<ApplicationUninstallerEntry> GetMiscUninstallerEntries(
+            ListGenerationProgress.ListGenerationCallback progressCallback, IEnumerable<Type> factoryTypes,
+            bool parallel, Action<Type> record)
+        {
+            var otherResults = new List<ApplicationUninstallerEntry>();
+            var miscFactories = new List<IIndependantUninstallerFactory>();
+            foreach (var type in factoryTypes)
+            {
                 try
                 {
-                    var sw = Stopwatch.StartNew();
-                    MergeResults(otherResults, kvp.GetUninstallerEntries(null), null);
-                    Trace.WriteLine($"[Performance] Factory {kvp.GetType().Name} took {sw.ElapsedMilliseconds}ms to finish");
+                    var factory = (IIndependantUninstallerFactory)Activator.CreateInstance(type);
+                    if (factory.IsEnabled()) miscFactories.Add(factory);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    record?.Invoke(type);
+                    PremadeDialogs.GenericError(ex);
+                }
+            }
+
+            var tasks = parallel && miscFactories.Count > 1
+                ? miscFactories.Select(factory => Task.Run(() => ReadFactory(factory, null, record))).ToArray()
+                : null;
+            if (tasks != null) Task.WhenAll(tasks).GetAwaiter().GetResult();
+            for (var i = 0; i < miscFactories.Count; i++)
+            {
+                var factory = miscFactories[i];
+                if (tasks == null)
+                {
+                    string displayName;
+                    try { displayName = factory.DisplayName; }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        PremadeDialogs.GenericError(ex);
+                        displayName = factory.GetType().Name;
+                    }
+                    progressCallback(new ListGenerationProgress(i, miscFactories.Count, displayName));
+                }
+                var rows = tasks == null ? ReadFactory(factory, null, record) : tasks[i].Result;
+                try
+                {
+                    MergeResults(otherResults, rows, null);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    record?.Invoke(factory.GetType());
                     PremadeDialogs.GenericError(ex);
                 }
             }

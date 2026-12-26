@@ -68,6 +68,9 @@ public static class SafetyGate
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetFileAttributesW(string lpFileName);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint GetDriveTypeW(string lpRootPathName);
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetLongPathNameW(string lpszShortPath, StringBuilder lpszLongPath, uint cchBuffer);
 
@@ -113,6 +116,9 @@ public static class SafetyGate
         @"\boot",
         @"\recovery",
         @"\perflogs",
+        @"\windowsapps",
+        @"\wpsystem",
+        @"\config.msi",
         @"\program files\windowsapps",
         @"\program files\windows defender",
         @"\program files\windows security",
@@ -124,7 +130,10 @@ public static class SafetyGate
         @"\program files\microsoft\edge",
         @"\program files\microsoft\edgewebview",
         @"\program files\common files\installshield",
+        @"\program files (x86)\windowsapps",
         @"\program files (x86)\windows defender",
+        @"\program files (x86)\windows security",
+        @"\program files (x86)\windowspowershell",
         @"\program files (x86)\windows nt",
         @"\program files (x86)\microsoft\edge",
         @"\program files (x86)\microsoft\edgewebview",
@@ -146,6 +155,8 @@ public static class SafetyGate
         @"\users\public\documents",
         @"\program files",
         @"\program files (x86)",
+        @"\program files\microsoft",
+        @"\program files (x86)\microsoft",
         @"\program files\common files",
         @"\program files\common files\microsoft shared",
         @"\program files\installshield installation information",
@@ -163,6 +174,9 @@ public static class SafetyGate
         @"hkey_local_machine\security",
         @"hkey_local_machine\system",
         @"hkey_local_machine\hardware",
+        @"hkey_local_machine\components",
+        @"hkey_local_machine\drivers",
+        @"hkey_local_machine\schema",
         @"hkey_local_machine\bcd00000000",
         @"hkey_local_machine\software\microsoft\windows nt",
         @"hkey_local_machine\software\microsoft\windows\currentversion\installer",
@@ -171,6 +185,11 @@ public static class SafetyGate
         @"hkey_local_machine\software\microsoft\windows\currentversion\component based servicing",
         @"hkey_local_machine\software\microsoft\windows\currentversion\explorer\shelliconoverlayidentifiers",
         @"hkey_local_machine\software\microsoft\windows\currentversion\explorer\shellextensions",
+        @"hkey_local_machine\software\microsoft\windows\currentversion\explorer\shell extensions",
+        @"hkey_local_machine\software\microsoft\windows\currentversion\shell extensions",
+        @"hkey_local_machine\software\microsoft\windows\currentversion\explorer\shell folders",
+        @"hkey_local_machine\software\microsoft\windows\currentversion\explorer\user shell folders",
+        @"hkey_local_machine\software\microsoft\windows\currentversion\policies",
         @"hkey_local_machine\software\microsoft\windows\currentversion\wdf",
         @"hkey_local_machine\software\classes\installer",
         @"hkey_local_machine\software\classes\interface",
@@ -187,17 +206,35 @@ public static class SafetyGate
         @"hkey_local_machine\software\microsoft\drivers",
         @"hkey_local_machine\software\microsoft\systemcertificates",
         @"hkey_current_user\software\microsoft\windows nt",
+        @"hkey_current_user\software\microsoft\windows\currentversion\installer",
+        @"hkey_current_user\software\microsoft\windows\currentversion\policies",
+        @"hkey_current_user\software\microsoft\windows\currentversion\shell extensions",
+        @"hkey_current_user\software\microsoft\windows\currentversion\explorer\shelliconoverlayidentifiers",
+        @"hkey_current_user\software\microsoft\windows\currentversion\explorer\shellextensions",
+        @"hkey_current_user\software\microsoft\windows\currentversion\explorer\shell extensions",
+        @"hkey_current_user\software\microsoft\windows\currentversion\explorer\shell folders",
+        @"hkey_current_user\software\microsoft\windows\currentversion\explorer\user shell folders",
+        @"hkey_current_user\software\microsoft\windows\currentversion\explorer\fileexts",
+        @"hkey_current_user\software\microsoft\windows\shell",
+        @"hkey_current_user\software\microsoft\windows\shellnoroam",
+        @"hkey_current_user\software\microsoft\systemcertificates",
         @"hkey_current_user\software\policies",
         @"hkey_current_user\software\classes\interface",
         @"hkey_current_user\software\classes\installer",
         @"hkey_current_user\control panel",
         @"hkey_current_user\environment",
+        @"hkey_current_user\volatile environment",
+        @"hkey_current_user\system",
         @"hkey_classes_root\installer",
         @"hkey_classes_root\interface",
         @"hkey_users\.default",
         @"hkey_users\s-1-5-18",
         @"hkey_users\s-1-5-19",
         @"hkey_users\s-1-5-20",
+        @"hkey_users\.default_classes",
+        @"hkey_users\s-1-5-18_classes",
+        @"hkey_users\s-1-5-19_classes",
+        @"hkey_users\s-1-5-20_classes",
         @"hkey_current_config"
     };
 
@@ -237,6 +274,7 @@ public static class SafetyGate
         @"hkey_current_user\software\microsoft\windows\currentversion\run",
         @"hkey_current_user\software\microsoft\windows\currentversion\runonce",
         @"hkey_current_user\software\microsoft\windows\currentversion\explorer",
+        @"hkey_current_user\software\microsoft\windows\currentversion\app paths",
         @"hkey_classes_root\clsid",
         @"hkey_classes_root\typelib",
         @"hkey_classes_root\appid"
@@ -261,17 +299,21 @@ public static class SafetyGate
     private static readonly string[] BlockedClassesSubTrees =
     {
         "exefile", "lnkfile", "batfile", "cmdfile", "msifile", "msi.package", "regfile", "dllfile", "sysfile",
-        ".exe", ".dll", ".sys", ".msi", ".lnk", ".bat", ".cmd", ".reg", ".com", ".scr", ".ps1"
+        "comfile", "scrfile", "piffile", "mscfile", "mspfile", "microsoft.powershellscript.1", "internetshortcut",
+        ".exe", ".dll", ".sys", ".msi", ".lnk", ".bat", ".cmd", ".reg", ".com", ".scr", ".ps1",
+        ".msc", ".msp", ".pif", ".url", ".cpl"
     };
 
     /// <summary>
-    /// 严禁整树删除或清空默认值的 Classes 一级/壳菜单容器键（其下特定应用的合法子键如 CLSID\{app}、Directory\shell\SomeApp 仍由其他规则把关）。
+    /// 严禁整树删除或修改值的 Classes 一级/壳菜单容器键（其下特定应用的合法子键如 CLSID\{app}、Directory\shell\SomeApp 仍由其他规则把关）。
     /// </summary>
     private static readonly HashSet<string> ProtectedClassesContainers = new(StringComparer.OrdinalIgnoreCase)
     {
         "clsid", "typelib", "appid", "wow6432node",
         "*", "directory", "folder", "drive", "allfilesystemobjects", "unknown",
         "systemfileassociations", "applications",
+        "virtualstore", @"virtualstore\machine", @"virtualstore\machine\software",
+        "protocols", @"protocols\handler", @"protocols\filter", "mime", @"mime\database", @"mime\database\content type",
         @"*\shell",
         @"directory\shell",
         @"directory\background",
@@ -298,7 +340,7 @@ public static class SafetyGate
     };
 
     /// <summary>
-    /// 严禁整树删除的一级系统/硬件厂商注册表根键（SOFTWARE\&lt;Vendor&gt; 或 SOFTWARE\Wow6432Node\&lt;Vendor&gt;）
+    /// 保护一级系统/硬件厂商注册表根键（SOFTWARE\&lt;Vendor&gt; 或 SOFTWARE\Wow6432Node\&lt;Vendor&gt;）及其直接值。
     /// </summary>
     public static readonly HashSet<string> ProtectedVendorRootNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -326,7 +368,8 @@ public static class SafetyGate
     {
         try
         {
-            if (SHGetKnownFolderPath(FolderIdDownloads, 0, IntPtr.Zero, out var ptr) == 0 && ptr != IntPtr.Zero)
+            const uint KF_FLAG_DONT_VERIFY = 0x4000;
+            if (SHGetKnownFolderPath(FolderIdDownloads, KF_FLAG_DONT_VERIFY, IntPtr.Zero, out var ptr) == 0 && ptr != IntPtr.Zero)
             {
                 try { return Marshal.PtrToStringUni(ptr); }
                 finally { Marshal.FreeCoTaskMem(ptr); }
@@ -479,16 +522,30 @@ public static class SafetyGate
         }
     }
 
-    public static string CanonicalizePath(string? rawPath)
+    // 调用方可能先规范化再交给闸门，也可能检查后再规范化。禁止二次展开改变目标。
+    private static string ExpandPathArgument(string? rawPath)
     {
         if (string.IsNullOrWhiteSpace(rawPath) || ContainsControlChars(rawPath))
             return string.Empty;
 
         var s = Environment.ExpandEnvironmentVariables(rawPath.Trim()).Trim('"').Trim();
-        if (string.IsNullOrWhiteSpace(s) || ContainsControlChars(s))
+        if (string.IsNullOrWhiteSpace(s) || ContainsControlChars(s) ||
+            (s.Contains('%') && Environment.ExpandEnvironmentVariables(s) != s))
             return string.Empty;
+        return s.Replace('/', '\\');
+    }
 
-        s = s.Replace('/', '\\');
+    // Scanner output, trash payloads and recovery manifests contain actual
+    // filesystem names, not command arguments. Never expand a literal %VAR%.
+    internal static bool IsLiteralAbsolutePath(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) &&
+        !ContainsControlChars(path) && path.Trim() == path && !path.Contains('"') &&
+        (!path.Contains('%') || Environment.ExpandEnvironmentVariables(path) == path) &&
+        string.Concat(path.EnumerateRunes().Select(rune => rune.ToString())) == path;
+
+    public static string CanonicalizePath(string? rawPath)
+    {
+        var s = ExpandPathArgument(rawPath);
         if (s.StartsWith(@"\\?\", StringComparison.Ordinal) || s.StartsWith(@"\??\", StringComparison.Ordinal))
         {
             var tail = s[4..];
@@ -581,13 +638,8 @@ public static class SafetyGate
         return TryGetReparseTag(path, out var tag) ? ClassifyReparseTag(tag) : ReparseKind.Other;
     }
 
-    private static bool IsReparseWin32Error(int win32Error)
-    {
-        // ERROR_CANT_ACCESS_FILE (1920), ERROR_CANT_RESOLVE_FILENAME (1921),
-        // ERROR_REPARSE_ATTRIBUTE_CONFLICT (4391), ERROR_INVALID_REPARSE_DATA (4392),
-        // ERROR_REPARSE_TAG_INVALID (4393), ERROR_REPARSE_TAG_MISMATCH (4394)
-        return win32Error is 1920 or 1921 or 4391 or 4392 or 4393 or 4394;
-    }
+    // 仅缺失的路径段允许向上解析，便于检查尚不存在的还原目标。
+    private static bool IsMissingPathError(int error) => error is 2 or 3; // FILE_NOT_FOUND / PATH_NOT_FOUND
 
     internal static bool IsUnsafeOrNonDosLinkTarget(string? rawLinkTarget)
     {
@@ -697,22 +749,20 @@ public static class SafetyGate
         try
         {
             var current = canonicalPath;
-            var fallbackPath = canonicalPath;
             var tailParts = new Stack<string>();
             var visitedLinks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var isFirst = true;
-            var checkLeaf = resolveLeaf;
+            var checkCurrent = resolveLeaf;
             var reparseHops = 0;
 
             while (!string.IsNullOrEmpty(current))
             {
-                var canCheckThis = checkLeaf || !isFirst;
-                if (canCheckThis)
+                if (checkCurrent)
                 {
                     var attrs = GetFileAttributesW(ToWin32ExtendedPath(current));
                     if (attrs == INVALID_FILE_ATTRIBUTES)
                     {
-                        if (IsReparseWin32Error(Marshal.GetLastWin32Error()))
+                        // 可缺失的是普通路径的尾段。已读取到的链接必须能解析到实际存在的目标。
+                        if (reparseHops > 0 || !IsMissingPathError(Marshal.GetLastWin32Error()))
                         {
                             unresolvableReparsePoint = true;
                             return string.Empty;
@@ -723,6 +773,12 @@ public static class SafetyGate
                         var finalBase = TryGetFinalPathByHandle(current);
                         if (!string.IsNullOrEmpty(finalBase))
                         {
+                            // 不允许把 Volume{...} 等无盘符物理路径交给 GetFullPath 拼到工作目录。
+                            if (!IsStandardDrivePath(finalBase))
+                            {
+                                unresolvableReparsePoint = true;
+                                return string.Empty;
+                            }
                             var combined = finalBase;
                             while (tailParts.Count > 0)
                                 combined = Path.Combine(combined, tailParts.Pop());
@@ -782,29 +838,21 @@ public static class SafetyGate
                                 return string.Empty;
                             }
 
-                            // 继续解析跳转目标的祖先链（防止 dangling target 或中间跳仍包含软链/循环/Volume GUID）
-                            var nextFallback = resolvedBase;
-                            foreach (var part in tailParts)
-                                nextFallback = Path.Combine(nextFallback, part);
-                            fallbackPath = CanonicalizePath(nextFallback);
-                            if (string.IsNullOrEmpty(fallbackPath))
-                            {
-                                unresolvableReparsePoint = true;
-                                return string.Empty;
-                            }
+                            // 跳转目标必须实际存在，原先缺失的普通尾段保留到句柄核实后再拼接。
                             current = resolvedBase;
-                            isFirst = true;
-                            checkLeaf = true;
+                            checkCurrent = true;
                             continue;
                         }
-                        // 若当前节点句柄查询失败但并非重解析点，继续向上回溯祖先，绝不提前 break 退化为 Fail-Open！
+                        // 已存在的对象无法通过句柄确认，不能用上级路径推测其身份。
+                        unresolvableReparsePoint = true;
+                        return string.Empty;
                     }
                 }
 
                 if (IsDriveRoot(current))
                     break;
 
-                isFirst = false;
+                checkCurrent = true;
                 var leaf = Path.GetFileName(current);
                 if (!string.IsNullOrEmpty(leaf))
                     tailParts.Push(leaf);
@@ -814,7 +862,7 @@ public static class SafetyGate
                 current = parent;
             }
 
-            return fallbackPath;
+            return canonicalPath;
         }
         catch
         {
@@ -849,61 +897,95 @@ public static class SafetyGate
         return normPath.Length >= 2 && normPath[1] == ':' ? normPath[2..] : normPath;
     }
 
-    /// <summary>
-    /// 不跟随符号链接的有界检查：若目录内部包含 .sys 内核驱动文件，或存在无权限读取的子目录无法证实不含 .sys，
-    /// 拒绝整目录删除以防系统蓝屏（Fail-Closed）。
-    /// </summary>
-    public static bool DirectoryContainsKernelDriver(string dirPath, int maxEntries = 100000, int maxMs = 1500)
+    private const uint CloudAttributes = (uint)FileAttributes.Offline
+                                       | 0x00040000 // FILE_ATTRIBUTE_RECALL_ON_OPEN
+                                       | 0x00400000; // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+
+    private static SafetyVerdict? CheckEntryAttributes(uint attributes)
     {
-        if (string.IsNullOrEmpty(dirPath) || !Directory.Exists(dirPath) || IsReparsePoint(dirPath))
-            return false;
+        if (attributes == INVALID_FILE_ATTRIBUTES)
+            return new(false, "无法读取文件或目录属性，拒绝自动清理");
+        if ((attributes & CloudAttributes) != 0)
+            return new(false, "包含离线文件或云端占位项，拒绝自动清理");
+        if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+            return new(false, "包含重解析点（链接、卷挂载点或云端占位项），拒绝自动清理");
+        return null;
+    }
 
-        var sw = Stopwatch.StartNew();
+    private const int DirectoryEntryLimit = 100000;
+    private const int DirectoryTimeLimitMs = 1500;
+
+    /// <summary>
+    /// 仅当完整枚举普通目录且未发现驱动或其他风险时返回 false。
+    /// 包括预算耗尽、枚举失败、重解析点在内的未知状态均须阻止整目录操作。
+    /// </summary>
+    public static bool DirectoryContainsKernelDriver(string dirPath, int maxEntries = DirectoryEntryLimit, int maxMs = DirectoryTimeLimitMs)
+        => InspectDirectory(dirPath, maxEntries, maxMs) != null;
+
+    private static SafetyVerdict? InspectDirectory(string path, int maxEntries = DirectoryEntryLimit, int maxMs = DirectoryTimeLimitMs)
+    {
+        if (string.IsNullOrWhiteSpace(path) || maxEntries <= 0 || maxMs <= 0)
+            return new(false, "无效目录或扫描预算不足，拒绝整目录清理");
+
+        var timer = Stopwatch.StartNew();
+        var pending = new Stack<string>();
+        var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false };
         var visited = 0;
-        var stack = new Stack<string>();
-        stack.Push(dirPath);
-
-        while (stack.Count > 0 && visited < maxEntries && sw.ElapsedMilliseconds < maxMs)
+        try
         {
-            var cur = stack.Pop();
-            try
+            // 此入口也供调用方直接检查备份源目录，不能假设调用方已经校验过父目录。
+            if (ValidateRawPathSyntax(path, out var normalized) is { } invalid)
+                return invalid;
+            var root = Path.TrimEndingDirectorySeparator(normalized);
+            if (CheckPathComponents(root, out var isDirectory) is { } unsafeRoot)
+                return unsafeRoot;
+            if (!isDirectory)
+                return new(false, "待检查目录不存在或类型不符，拒绝整目录清理");
+            pending.Push(root);
+            while (pending.TryPop(out var current))
             {
-                foreach (var file in Directory.EnumerateFiles(cur))
-                {
-                    visited++;
-                    if (file.EndsWith(".sys", StringComparison.OrdinalIgnoreCase))
-                        return true;
-                    if (visited >= maxEntries || ((visited & 255) == 0 && sw.ElapsedMilliseconds >= maxMs))
-                        return false;
-                }
+                if (timer.ElapsedMilliseconds >= maxMs)
+                    return new(false, "目录安全扫描超时，拒绝整目录清理");
 
-                foreach (var sub in Directory.EnumerateDirectories(cur))
+                // 子目录入栈后可能被替换，在打开前重新读取属性。只读取目录项元数据。
+                var attributes = GetFileAttributesW(ToWin32ExtendedPath(current));
+                if (CheckEntryAttributes(attributes) is { } blocked)
+                    return blocked;
+                if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+                    return new(false, "待检查目录已被替换或不可用，拒绝整目录清理");
+
+                foreach (var entry in new DirectoryInfo(current).EnumerateFileSystemInfos("*", options))
                 {
-                    if (!IsReparsePoint(sub))
-                        stack.Push(sub);
+                    if (visited++ >= maxEntries || timer.ElapsedMilliseconds >= maxMs)
+                        return new(false, "目录安全扫描超过条目或时间上限，拒绝整目录清理");
+
+                    var entryAttributes = (uint)entry.Attributes;
+                    if (CheckEntryAttributes(entryAttributes) is { } unsafeEntry)
+                        return unsafeEntry;
+                    if ((entryAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                        pending.Push(entry.FullName);
+                    else if (entry.Name.TrimEnd('.', ' ').EndsWith(".sys", StringComparison.OrdinalIgnoreCase))
+                        return new(false, "目录内包含内核驱动文件 (.sys)，禁止整目录删除以防系统蓝屏");
                 }
-            }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException)
-            {
-                // 无权限枚举子目录时无法证实内部不含 .sys 驱动（NTFS 允许移动父目录即使子目录无读权），保守拦截
-                return true;
-            }
-            catch
-            {
-                // 跳过并发消失的临时目录
             }
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException
+                                      or ArgumentException or NotSupportedException)
+        {
+            return new(false, "权限不足或目录读取失败，未能完成安全扫描，拒绝整目录清理");
+        }
 
-        return false;
+        // 空目录也可能在最后一次 MoveNext 时超时。
+        return timer.ElapsedMilliseconds >= maxMs
+            ? new(false, "目录安全扫描超时，拒绝整目录清理")
+            : null;
     }
 
     private static readonly HashSet<string> ProtectedUserProfileSubDirs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "desktop", "documents", "downloads", "pictures", "videos", "music", "onedrive",
-        "favorites", "contacts", "saved games", "links", "searches",
         "appdata", @"appdata\local", @"appdata\roaming", @"appdata\locallow",
         @"appdata\local\microsoft", @"appdata\local\packages", @"appdata\local\programs", @"appdata\local\temp",
-        @"appdata\roaming\microsoft",
+        @"appdata\roaming\microsoft", @"appdata\roaming\microsoft\windows",
         @"appdata\roaming\microsoft\windows\start menu",
         @"appdata\roaming\microsoft\windows\start menu\programs",
         @"appdata\roaming\microsoft\windows\start menu\programs\startup",
@@ -911,22 +993,74 @@ public static class SafetyGate
         @"appdata\roaming\microsoft\windows\start menu\programs\accessories"
     };
 
-    private static bool IsAnyUserProfileProtectedContainer(string relLower)
+    private static readonly string[] PersonalSubTrees =
+    {
+        "Documents", "Downloads", "Pictures", "Videos", "Music", "OneDrive", "Favorites", "Contacts",
+        "Saved Games", "Links", "Searches", "3D Objects", ".ssh", ".gnupg", ".aws",
+        @"AppData\Local\Microsoft\Windows", @"AppData\Local\Microsoft\WindowsApps",
+        @"AppData\Roaming\Microsoft\Protect", @"AppData\Roaming\Microsoft\Credentials",
+        @"AppData\Local\Microsoft\Credentials"
+    };
+
+    private static bool IsDirectDesktopShortcut(string full, string relative)
+        => !relative.Contains('\\') && relative.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+           && !Directory.Exists(full);
+
+    private static bool IsProtectedProfileEntry(string full, string subPath)
+    {
+        if (ProtectedUserProfileSubDirs.Contains(subPath) ||
+            subPath.StartsWith("NTUSER.DAT", StringComparison.OrdinalIgnoreCase) ||
+            subPath.StartsWith("OneDrive - ", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (PathHasPrefix(subPath, "Desktop"))
+            return subPath.Length <= "Desktop".Length ||
+                   !IsDirectDesktopShortcut(full, subPath[("Desktop".Length + 1)..]);
+
+        return PersonalSubTrees.Any(root => PathHasPrefix(subPath, root));
+    }
+
+    private static bool IsAnyUserProfileProtectedContainer(string full, string relLower)
     {
         const string usersPrefix = @"\users\";
         if (!relLower.StartsWith(usersPrefix, StringComparison.Ordinal))
             return false;
 
-        var rest = relLower[usersPrefix.Length..];
-        if (string.IsNullOrEmpty(rest))
-            return true;
+        var slash = relLower.IndexOf('\\', usersPrefix.Length);
+        return slash < 0 || IsProtectedProfileEntry(full, relLower[(slash + 1)..]);
+    }
 
-        var firstSlash = rest.IndexOf('\\');
-        if (firstSlash < 0)
-            return true; // 保护任意用户配置根目录，如 C:\Users\Default / C:\Users\<OtherUser>
+    private enum FolderScope { Container, Profile, Subtree, Desktop }
 
-        var subPath = rest[(firstSlash + 1)..];
-        return ProtectedUserProfileSubDirs.Contains(subPath);
+    private static bool ProtectKnownFolder(string full, string? path, FolderScope scope)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
+            path = path[4..];
+        if (!IsStandardDrivePath(path) || GetDriveTypeW(path[..3]) == 4)
+            return false; // 自动清理不接受 UNC 或网络映射盘，避免查询远程目录。
+
+        bool Matches(string root)
+        {
+            if (string.IsNullOrEmpty(root) || IsDriveRoot(root))
+                return false; // 如 Downloads 被设为 D:\，不能据此封锁整盘。
+            if (PathHasPrefix(root, full))
+                return true; // 容器本身及其祖先均不可整目录移走。
+            if (scope == FolderScope.Container || !PathHasPrefix(full, root))
+                return false;
+
+            var relative = full[(root.Length + 1)..];
+            return scope switch
+            {
+                FolderScope.Desktop => !IsDirectDesktopShortcut(full, relative),
+                FolderScope.Profile => IsProtectedProfileEntry(full, relative),
+                _ => true
+            };
+        }
+
+        var canonical = CanonicalizePath(path);
+        return Matches(canonical) || Matches(ResolveFinalPath(canonical));
     }
 
     public static bool IsProtectedContainerPath(string? path)
@@ -936,119 +1070,78 @@ public static class SafetyGate
             return true;
 
         var rel = StripDrive(full).ToLowerInvariant();
-        if (ProtectedRelativeContainers.Contains(rel) || IsAnyUserProfileProtectedContainer(rel))
+        if (ProtectedRelativeContainers.Contains(rel) || IsAnyUserProfileProtectedContainer(full, rel))
             return true;
 
-        string[] envContainers =
-        {
-            "%USERPROFILE%",
-            @"%USERPROFILE%\Desktop",
-            @"%USERPROFILE%\Documents",
-            @"%USERPROFILE%\Downloads",
-            @"%USERPROFILE%\Pictures",
-            @"%USERPROFILE%\Videos",
-            @"%USERPROFILE%\Music",
-            @"%USERPROFILE%\OneDrive",
-            @"%USERPROFILE%\Favorites",
-            @"%USERPROFILE%\Contacts",
-            @"%USERPROFILE%\Saved Games",
-            @"%USERPROFILE%\Links",
-            @"%USERPROFILE%\Searches",
-            @"%USERPROFILE%\AppData",
-            @"%USERPROFILE%\AppData\LocalLow",
-            "%APPDATA%",
-            @"%APPDATA%\Microsoft",
-            "%LOCALAPPDATA%",
-            @"%LOCALAPPDATA%\Microsoft",
-            @"%LOCALAPPDATA%\Packages",
-            @"%LOCALAPPDATA%\Programs",
-            "%ProgramData%",
-            @"%ProgramData%\Microsoft",
-            "%PUBLIC%",
-            @"%PUBLIC%\Desktop",
-            @"%PUBLIC%\Documents",
-            "%TEMP%",
-            @"%APPDATA%\Microsoft\Windows\Start Menu",
-            @"%APPDATA%\Microsoft\Windows\Start Menu\Programs",
-            @"%ProgramData%\Microsoft\Windows\Start Menu",
-            @"%ProgramData%\Microsoft\Windows\Start Menu\Programs"
-        };
+        // 动态读取自定义回收站、备份与日志，不能缓存授权结论。应用数据根下的其他子目录仍可单独判断。
+        if (ProtectKnownFolder(full, CorePaths.TrashRootDir, FolderScope.Subtree) ||
+            ProtectKnownFolder(full, CorePaths.BackupRootDir, FolderScope.Subtree) ||
+            ProtectKnownFolder(full, CorePaths.LogsDir, FolderScope.Subtree) ||
+            ProtectKnownFolder(full, CorePaths.BaseDataDir, FolderScope.Container))
+            return true;
 
-        foreach (var c in envContainers)
+        foreach (var variable in new[] { "USERPROFILE", "PUBLIC", "OneDrive", "OneDriveConsumer", "OneDriveCommercial" })
         {
-            var norm = CanonicalizePath(c);
-            if (!string.IsNullOrEmpty(norm) && norm.Equals(full, StringComparison.OrdinalIgnoreCase))
+            var scope = variable is "USERPROFILE" or "PUBLIC" ? FolderScope.Profile : FolderScope.Subtree;
+            if (ProtectKnownFolder(full, Environment.GetEnvironmentVariable(variable), scope))
                 return true;
         }
 
-        // 动态保护 Windows 重定向后的已知文件夹（含联接点物理目标，防迁至 D:\ 或 OneDrive 后被误删）
-        var downloads = CanonicalizePath(GetDownloadsFolderPath());
-        var downloadsReal = string.IsNullOrEmpty(downloads) ? "" : ResolveFinalPath(downloads);
-        if ((!string.IsNullOrEmpty(downloads) && downloads.Equals(full, StringComparison.OrdinalIgnoreCase)) ||
-            (!string.IsNullOrEmpty(downloadsReal) && downloadsReal.Equals(full, StringComparison.OrdinalIgnoreCase)))
+        string[] envContainers =
+        {
+            @"%USERPROFILE%\AppData", @"%USERPROFILE%\AppData\LocalLow",
+            "%APPDATA%", @"%APPDATA%\Microsoft", @"%APPDATA%\Microsoft\Windows",
+            "%LOCALAPPDATA%", @"%LOCALAPPDATA%\Microsoft", @"%LOCALAPPDATA%\Packages", @"%LOCALAPPDATA%\Programs",
+            "%ProgramData%", @"%ProgramData%\Microsoft", "%TEMP%", "%TMP%",
+            @"%APPDATA%\Microsoft\Windows\Start Menu", @"%APPDATA%\Microsoft\Windows\Start Menu\Programs",
+            @"%ProgramData%\Microsoft\Windows\Start Menu", @"%ProgramData%\Microsoft\Windows\Start Menu\Programs"
+        };
+        foreach (var c in envContainers)
+        {
+            if (ProtectKnownFolder(full, Environment.ExpandEnvironmentVariables(c), FolderScope.Container))
+                return true;
+        }
+
+        if (ProtectKnownFolder(full, GetDownloadsFolderPath(), FolderScope.Subtree))
             return true;
 
         Environment.SpecialFolder[] specialFolders =
         {
             Environment.SpecialFolder.UserProfile,
-            Environment.SpecialFolder.Desktop,
-            Environment.SpecialFolder.DesktopDirectory,
-            Environment.SpecialFolder.MyDocuments,
-            Environment.SpecialFolder.MyPictures,
-            Environment.SpecialFolder.MyVideos,
-            Environment.SpecialFolder.MyMusic,
-            Environment.SpecialFolder.Favorites,
-            Environment.SpecialFolder.ApplicationData,
-            Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolder.Desktop, Environment.SpecialFolder.DesktopDirectory,
+            Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.MyPictures,
+            Environment.SpecialFolder.MyVideos, Environment.SpecialFolder.MyMusic, Environment.SpecialFolder.Favorites,
+            Environment.SpecialFolder.CommonDesktopDirectory, Environment.SpecialFolder.CommonDocuments,
+            Environment.SpecialFolder.CommonPictures, Environment.SpecialFolder.CommonVideos, Environment.SpecialFolder.CommonMusic,
+            Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData,
             Environment.SpecialFolder.CommonApplicationData,
-            Environment.SpecialFolder.CommonDesktopDirectory,
-            Environment.SpecialFolder.CommonDocuments,
-            Environment.SpecialFolder.CommonPictures,
-            Environment.SpecialFolder.CommonVideos,
-            Environment.SpecialFolder.CommonMusic,
-            Environment.SpecialFolder.StartMenu,
-            Environment.SpecialFolder.CommonStartMenu,
-            Environment.SpecialFolder.Programs,
-            Environment.SpecialFolder.CommonPrograms,
-            Environment.SpecialFolder.ProgramFiles,
-            Environment.SpecialFolder.ProgramFilesX86,
-            Environment.SpecialFolder.CommonProgramFiles,
-            Environment.SpecialFolder.CommonProgramFilesX86
+            Environment.SpecialFolder.StartMenu, Environment.SpecialFolder.CommonStartMenu,
+            Environment.SpecialFolder.Programs, Environment.SpecialFolder.CommonPrograms,
+            Environment.SpecialFolder.Startup, Environment.SpecialFolder.CommonStartup,
+            Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86,
+            Environment.SpecialFolder.CommonProgramFiles, Environment.SpecialFolder.CommonProgramFilesX86
         };
         foreach (var sf in specialFolders)
         {
-            var sfPath = CanonicalizePath(Environment.GetFolderPath(sf));
-            if (string.IsNullOrEmpty(sfPath)) continue;
-            if (sfPath.Equals(full, StringComparison.OrdinalIgnoreCase))
-                return true;
-            var sfReal = ResolveFinalPath(sfPath);
-            if (!string.IsNullOrEmpty(sfReal) && sfReal.Equals(full, StringComparison.OrdinalIgnoreCase))
+            var scope = sf switch
+            {
+                Environment.SpecialFolder.UserProfile => FolderScope.Profile,
+                Environment.SpecialFolder.Desktop or Environment.SpecialFolder.DesktopDirectory or
+                    Environment.SpecialFolder.CommonDesktopDirectory => FolderScope.Desktop,
+                Environment.SpecialFolder.MyDocuments or Environment.SpecialFolder.MyPictures or
+                    Environment.SpecialFolder.MyVideos or Environment.SpecialFolder.MyMusic or Environment.SpecialFolder.Favorites or
+                    Environment.SpecialFolder.CommonDocuments or Environment.SpecialFolder.CommonPictures or
+                    Environment.SpecialFolder.CommonVideos or Environment.SpecialFolder.CommonMusic => FolderScope.Subtree,
+                _ => FolderScope.Container
+            };
+            var pathValue = Environment.GetFolderPath(sf, Environment.SpecialFolderOption.DoNotVerify);
+            if (ProtectKnownFolder(full, pathValue, scope))
                 return true;
         }
-
-        // 保护 OpenUninstall 自身的回收站、备份与审计日志目录（含符号链接物理目标）
-        var trashRoot = CanonicalizePath(CorePaths.TrashRootDir);
-        var trashReal = string.IsNullOrEmpty(trashRoot) ? "" : ResolveFinalPath(trashRoot);
-        var backupRoot = CanonicalizePath(CorePaths.BackupRootDir);
-        var backupReal = string.IsNullOrEmpty(backupRoot) ? "" : ResolveFinalPath(backupRoot);
-        var logsRoot = CanonicalizePath(CorePaths.LogsDir);
-        var logsReal = string.IsNullOrEmpty(logsRoot) ? "" : ResolveFinalPath(logsRoot);
-        var baseData = CanonicalizePath(CorePaths.BaseDataDir);
-        var baseDataReal = string.IsNullOrEmpty(baseData) ? "" : ResolveFinalPath(baseData);
-        if ((!string.IsNullOrEmpty(trashRoot) && PathHasPrefix(full, trashRoot)) ||
-            (!string.IsNullOrEmpty(trashReal) && PathHasPrefix(full, trashReal)) ||
-            (!string.IsNullOrEmpty(backupRoot) && PathHasPrefix(full, backupRoot)) ||
-            (!string.IsNullOrEmpty(backupReal) && PathHasPrefix(full, backupReal)) ||
-            (!string.IsNullOrEmpty(logsRoot) && PathHasPrefix(full, logsRoot)) ||
-            (!string.IsNullOrEmpty(logsReal) && PathHasPrefix(full, logsReal)) ||
-            (!string.IsNullOrEmpty(baseData) && full.Equals(baseData, StringComparison.OrdinalIgnoreCase)) ||
-            (!string.IsNullOrEmpty(baseDataReal) && full.Equals(baseDataReal, StringComparison.OrdinalIgnoreCase)))
-            return true;
-
         return false;
     }
 
-    private static SafetyVerdict CheckSingleCanonicalPathPermanentRules(string full, bool inSandbox)
+    private static SafetyVerdict CheckSingleCanonicalPathPermanentRules(string full)
     {
         if (string.IsNullOrEmpty(full))
             return new SafetyVerdict(false, "无效路径");
@@ -1056,7 +1149,7 @@ public static class SafetyGate
         if (full.StartsWith(@"\\", StringComparison.Ordinal))
             return new SafetyVerdict(false, "网络共享/设备命名空间路径，永久拒绝");
 
-        if (full.Length < 2 || !char.IsAsciiLetter(full[0]) || full[1] != ':')
+        if (!IsStandardDrivePath(full))
             return new SafetyVerdict(false, "非标准本地盘符路径，永久拒绝");
 
         if (full.IndexOf(':', 2) >= 0)
@@ -1082,20 +1175,8 @@ public static class SafetyGate
         if (!string.IsNullOrEmpty(parentDir) && IsDriveRoot(parentDir) && BlockedBootRootFiles.Contains(leafName))
             return new SafetyVerdict(false, "系统引导或内核分页文件，永久拒绝");
 
-        // 拦截磁盘卷挂载点，防止误卸载挂载分区
-        if (IsVolumeMountPoint(full))
-            return new SafetyVerdict(false, "磁盘卷挂载点，禁止删除");
-
-        // 拦截 OneDrive / 云端占位重解析点，防止自动清理触发云同步误删用户多端文件
-        if (!inSandbox && GetReparseKind(full) == ReparseKind.CloudPlaceholder)
-            return new SafetyVerdict(false, "OneDrive / 云端占位文件，禁止自动清理以防触发云端同步删除");
-
-        // 防蓝屏红线：严禁清理/删除任意内核驱动 (.sys) 文件或包含 .sys 的真实目录（沙箱测试路径除外）
-        if (!inSandbox && leafName.EndsWith(".sys", StringComparison.OrdinalIgnoreCase))
+        if (leafName.EndsWith(".sys", StringComparison.OrdinalIgnoreCase))
             return new SafetyVerdict(false, "内核驱动文件 (.sys)，禁止删除以防系统蓝屏");
-
-        if (!inSandbox && Directory.Exists(full) && !IsReparsePoint(full) && DirectoryContainsKernelDriver(full))
-            return new SafetyVerdict(false, "目录内包含内核驱动文件 (.sys)，禁止整目录删除以防系统蓝屏");
 
         if (IsProtectedContainerPath(full))
             return new SafetyVerdict(false, "受保护的系统、用户容器或备份根目录，永久拒绝");
@@ -1103,16 +1184,12 @@ public static class SafetyGate
         return new SafetyVerdict(true, "permanent-ok");
     }
 
-    private static SafetyVerdict? ValidateRawPathSyntax(string rawPath)
+    private static SafetyVerdict? ValidateRawPathSyntax(string rawPath, out string normalized)
     {
-        if (ContainsControlChars(rawPath))
-            return new SafetyVerdict(false, "路径包含非法控制字符，永久拒绝");
-
-        var s = Environment.ExpandEnvironmentVariables(rawPath.Trim()).Trim('"').Trim();
-        if (string.IsNullOrWhiteSpace(s) || ContainsControlChars(s))
-            return new SafetyVerdict(false, "空路径或包含控制字符");
-
-        var normSep = s.Replace('/', '\\');
+        normalized = string.Empty;
+        var normSep = ExpandPathArgument(rawPath);
+        if (string.IsNullOrEmpty(normSep))
+            return new(false, "路径为空、包含控制字符或环境变量展开不明确");
 
         // 永久拒绝 Win32 设备命名空间、NT 命名空间、GLOBALROOT、Volume GUID 与 UNC 共享路径
         if (normSep.StartsWith(@"\\.\", StringComparison.Ordinal) ||
@@ -1143,45 +1220,114 @@ public static class SafetyGate
         if (normSep.IndexOf(':', 2) >= 0)
             return new SafetyVerdict(false, "包含 NTFS 备用数据流 (ADS) 语法，永久拒绝");
 
+        if (normSep.AsSpan(3).IndexOfAny("*?<>|\"") >= 0)
+            return new(false, "路径包含通配符或非法字符，永久拒绝");
+
+        foreach (var segment in normSep[3..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment is "." or "..") continue;
+            if (segment.EndsWith('.') || segment.EndsWith(' ') || IsReservedDeviceName(segment))
+                return new(false, "路径包含不明确的文件名或保留设备名，永久拒绝");
+        }
+
+        if (GetDriveTypeW(normSep[..3]) == 4) // DRIVE_REMOTE
+            return new(false, "网络映射盘路径，永久拒绝");
+
+        normalized = Path.GetFullPath(normSep);
+        return null;
+    }
+
+    private static bool IsReservedDeviceName(string segment)
+    {
+        var stem = segment.Split('.', 2)[0].TrimEnd(' ').ToUpperInvariant();
+        return stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
+               (stem.Length == 4 && stem[..3] is "COM" or "LPT" && "123456789¹²³".Contains(stem[3]));
+    }
+
+    // 按顺序检查，避免主动进入云同步目录、联接点或其他不明目标。普通的缺失路径仍可用于还原。
+    internal static bool IsLocalExecutablePath(string path) =>
+        IsLiteralAbsolutePath(path) &&
+        Path.GetExtension(path).ToLowerInvariant() is ".exe" or ".com" &&
+        ValidateRawPathSyntax(path, out var normalized) == null &&
+        string.Equals(path.Replace('/', '\\'), normalized, StringComparison.OrdinalIgnoreCase) &&
+        CheckPathComponents(normalized, out var directory) == null && !directory;
+
+    private static SafetyVerdict? CheckPathComponents(string full, out bool isDirectory)
+    {
+        isDirectory = false;
+        if (!IsStandardDrivePath(full) || IsDriveRoot(full))
+            return new(false, "非本地路径或磁盘根目录，永久拒绝");
+
+        for (int start = 3; start < full.Length;)
+        {
+            var separator = full.IndexOf('\\', start);
+            var part = separator < 0 ? full : full[..separator];
+            var attributes = GetFileAttributesW(ToWin32ExtendedPath(part));
+            if (attributes == INVALID_FILE_ATTRIBUTES && IsMissingPathError(Marshal.GetLastWin32Error()))
+                return null;
+            if (CheckEntryAttributes(attributes) is { } blocked)
+                return blocked;
+            if (separator < 0)
+            {
+                isDirectory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                return null;
+            }
+            if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+                return new(false, "路径中存在非目录的父节点，拒绝自动清理");
+            start = separator + 1;
+        }
         return null;
     }
 
     public static SafetyVerdict CheckPath(string? path, bool allowReal)
     {
         if (string.IsNullOrWhiteSpace(path))
-            return new SafetyVerdict(false, "空路径");
+            return new(false, "空路径");
 
-        var syntaxFail = ValidateRawPathSyntax(path);
-        if (syntaxFail != null)
-            return syntaxFail;
-
-        var full = CanonicalizePath(path);
-        var realResolved = ResolveRealPathInternal(full, resolveLeaf: false, out var unresolvableReparse);
-        if (unresolvableReparse || string.IsNullOrEmpty(realResolved))
-            return new SafetyVerdict(false, "父路径包含无法解析的重解析点/符号链接，基于 Fail-Closed 永久拒绝");
-
-        var sandboxReal = ResolveFinalPath(SandboxDir);
-        var inSandbox = (PathHasPrefix(full, SandboxDir) || PathHasPrefix(full, sandboxReal)) &&
-                        (PathHasPrefix(realResolved, SandboxDir) || PathHasPrefix(realResolved, sandboxReal));
-
-        var perm = CheckSingleCanonicalPathPermanentRules(full, inSandbox);
-        if (!perm.Allowed)
-            return perm;
-
-        if (!realResolved.Equals(full, StringComparison.OrdinalIgnoreCase))
+        try
         {
-            var realPerm = CheckSingleCanonicalPathPermanentRules(realResolved, inSandbox);
-            if (!realPerm.Allowed)
-                return new SafetyVerdict(false, $"父路径包含符号链接或盘符映射指向受保护区域（{realPerm.Reason}），永久拒绝");
+            if (ValidateRawPathSyntax(path, out var normalized) is { } syntaxFail)
+                return syntaxFail;
+            if (CheckPathComponents(Path.TrimEndingDirectorySeparator(normalized), out var isDirectory) is { } blocked)
+                return blocked;
+
+            var full = CanonicalizePath(normalized);
+            var real = ResolveRealAncestorPath(full);
+            if (string.IsNullOrEmpty(real))
+                return new(false, "无法确认父路径的实际位置，拒绝自动清理");
+
+            // 鉴权不创建沙箱，且绝不将重定向后的沙箱目标当作可信前缀。
+            var sandbox = CanonicalizePath(Path.Combine(Path.GetTempPath(), SandboxDirName));
+            var inSandbox = PathHasPrefix(full, sandbox) && PathHasPrefix(real, sandbox);
+            if (!inSandbox && !allowReal)
+                return new(false, "不在沙箱内，且未启用真实模式（--allow-real）");
+
+            var perm = CheckSingleCanonicalPathPermanentRules(full);
+            if (!perm.Allowed)
+                return perm;
+
+            if (!real.Equals(full, StringComparison.OrdinalIgnoreCase))
+            {
+                if (CheckPathComponents(real, out var realDirectory) is { } realBlocked)
+                    return realBlocked;
+                if (isDirectory != realDirectory)
+                    return new(false, "路径与实际目标类型不一致，拒绝自动清理");
+                var realPerm = CheckSingleCanonicalPathPermanentRules(real);
+                if (!realPerm.Allowed)
+                    return new(false, $"盘符映射指向受保护区域（{realPerm.Reason}），永久拒绝");
+            }
+
+            // 系统与共享容器先行拒绝。只对授权的候选目录枚举一次，沙箱也不允许跳过危险项。
+            if (isDirectory && InspectDirectory(full) is { } unsafeTree)
+                return unsafeTree;
+
+            return new(true, inSandbox ? "sandbox" : "allow-real");
         }
-
-        if (inSandbox)
-            return new SafetyVerdict(true, "sandbox");
-
-        if (!allowReal)
-            return new SafetyVerdict(false, "不在沙箱内，且未启用真实模式（--allow-real）");
-
-        return new SafetyVerdict(true, "allow-real");
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException
+                                      or ArgumentException or NotSupportedException)
+        {
+            return new(false, "路径或保护目录配置无法验证，拒绝自动清理");
+        }
     }
 
     public static string NormalizeRegKey(string? key)
@@ -1330,7 +1476,62 @@ public static class SafetyGate
         return false;
     }
 
-    private static SafetyVerdict? CheckRegistryPermanentCommon(string norm, bool isValueCheck)
+    private static IEnumerable<string> RegistryViewsForCheck(string key)
+    {
+        yield return key;
+        var stripped = StripWow6432Node(key);
+        if (stripped != key)
+            yield return stripped;
+
+        const string virtualMachine = @"VirtualStore\MACHINE\";
+        if (TryExtractClassesSubPath(stripped, out var sub) &&
+            sub.StartsWith(virtualMachine, StringComparison.OrdinalIgnoreCase))
+            yield return @"HKEY_LOCAL_MACHINE\" + sub[virtualMachine.Length..];
+    }
+
+    private static bool IsSharedClientsContainer(string key)
+    {
+        const string machine = @"HKEY_LOCAL_MACHINE\Software\Clients\";
+        const string user = @"HKEY_CURRENT_USER\Software\Clients\";
+        if (key.StartsWith(machine, StringComparison.OrdinalIgnoreCase))
+            return !key.AsSpan(machine.Length).Contains('\\');
+        if (key.StartsWith(user, StringComparison.OrdinalIgnoreCase))
+            return !key.AsSpan(user.Length).Contains('\\');
+        return false;
+    }
+
+    private static bool IsSharedClassesContainer(string sub, bool isNamedValue)
+    {
+        if (string.IsNullOrEmpty(sub) || ProtectedClassesContainers.Contains(sub))
+            return true;
+
+        // 文件扩展名及其公共菜单与默认关联是共享配置；保留具体应用的自定义命令。
+        var parts = sub.Split('\\');
+        var ownerLength = parts[0].Equals("SystemFileAssociations", StringComparison.OrdinalIgnoreCase) ? 2 : 1;
+        if (ownerLength == 2 || parts[0].StartsWith('.'))
+        {
+            if (parts.Length <= ownerLength)
+                return true;
+            if (parts.Length == ownerLength + 1)
+            {
+                var branch = parts[ownerLength];
+                if (branch.Equals("OpenWithProgids", StringComparison.OrdinalIgnoreCase))
+                    return !isNamedValue;
+                return branch.Equals("shell", StringComparison.OrdinalIgnoreCase) ||
+                       branch.Equals("OpenWithList", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        else if (!ProtectedClassesContainers.Contains(parts[0]))
+            return false;
+
+        if (parts.Length > 2 && parts[1].Equals("background", StringComparison.OrdinalIgnoreCase))
+            ownerLength = 2;
+        return parts.Length > ownerLength + 1 &&
+               parts[ownerLength].Equals("shell", StringComparison.OrdinalIgnoreCase) &&
+               parts[ownerLength + 1].ToLowerInvariant() is "open" or "explore" or "runas" or "find" or "properties";
+    }
+
+    private static SafetyVerdict? CheckRegistryPermanentCommon(string norm, bool isNamedValue)
     {
         var idx = norm.IndexOf('\\');
         if (idx <= 0)
@@ -1353,8 +1554,7 @@ public static class SafetyGate
 
         foreach (var candidate in ExpandRegistryAliasesForCheck(norm))
         {
-            var wowStripped = StripWow6432Node(candidate);
-            foreach (var variant in new[] { candidate, wowStripped })
+            foreach (var variant in RegistryViewsForCheck(candidate))
             {
                 foreach (var blocked in BlockedRegPrefixes)
                 {
@@ -1374,18 +1574,21 @@ public static class SafetyGate
                             return new SafetyVerdict(false, $"受保护的 Classes 核心可执行关联子树（{blockedTree}），永久拒绝");
                     }
 
-                    if (!isValueCheck && (string.IsNullOrEmpty(clsSub) || ProtectedClassesContainers.Contains(clsSub)))
+                    if (IsSharedClassesContainer(clsSub, isNamedValue))
                         return new SafetyVerdict(false, $"受保护的 Classes 容器根键（{clsSub}），永久拒绝");
                 }
 
-                if (!isValueCheck)
-                {
-                    if (ProtectedContainerRegKeys.Contains(variant))
-                        return new SafetyVerdict(false, "受保护的注册表容器根键，永久拒绝");
+                // 保留独立应用的启动项及 RegisteredApplications 具名值；不允许清空容器默认值。
+                if (isNamedValue && (variant.EndsWith(@"\Microsoft\Windows\CurrentVersion\Run", StringComparison.OrdinalIgnoreCase) ||
+                                     variant.EndsWith(@"\Microsoft\Windows\CurrentVersion\RunOnce", StringComparison.OrdinalIgnoreCase) ||
+                                     variant.EndsWith(@"\Software\RegisteredApplications", StringComparison.OrdinalIgnoreCase)))
+                    continue;
 
-                    if (TryGetTopLevelSoftwareVendor(variant, out var vendor) && ProtectedVendorRootNames.Contains(vendor))
-                        return new SafetyVerdict(false, $"受保护的硬件/系统厂商根键（{vendor}），禁止整树删除");
-                }
+                if (ProtectedContainerRegKeys.Contains(variant) || IsSharedClientsContainer(variant))
+                    return new SafetyVerdict(false, "受保护的注册表容器根键或值，永久拒绝");
+
+                if (TryGetTopLevelSoftwareVendor(variant, out var vendor) && ProtectedVendorRootNames.Contains(vendor))
+                    return new SafetyVerdict(false, $"受保护的硬件/系统厂商根键（{vendor}），禁止修改");
             }
         }
 
@@ -1401,7 +1604,7 @@ public static class SafetyGate
         if (string.IsNullOrEmpty(norm))
             return new SafetyVerdict(false, "无效注册表键名");
 
-        var permFail = CheckRegistryPermanentCommon(norm, isValueCheck: false);
+        var permFail = CheckRegistryPermanentCommon(norm, isNamedValue: false);
         if (permFail != null)
             return permFail;
 
@@ -1423,26 +1626,12 @@ public static class SafetyGate
         if (string.IsNullOrEmpty(norm))
             return new SafetyVerdict(false, "无效注册表键名");
 
-        var permFail = CheckRegistryPermanentCommon(norm, isValueCheck: true);
+        if (valueName?.Contains('\0') == true)
+            return new(false, "注册表值名包含空字符，拒绝截断为其他值名");
+
+        var permFail = CheckRegistryPermanentCommon(norm, isNamedValue: !string.IsNullOrWhiteSpace(valueName));
         if (permFail != null)
             return permFail;
-
-        // 在受保护容器键（如 ...\Run 或 Classes\Directory）下禁止删空值名
-        foreach (var candidate in ExpandRegistryAliasesForCheck(norm))
-        {
-            var wowStripped = StripWow6432Node(candidate);
-            foreach (var variant in new[] { candidate, wowStripped })
-            {
-                if (string.IsNullOrWhiteSpace(valueName))
-                {
-                    if (ProtectedContainerRegKeys.Contains(variant))
-                        return new SafetyVerdict(false, "禁止删除受保护注册表容器键的默认值");
-                    if (TryExtractClassesSubPath(variant, out var clsSub) &&
-                        (string.IsNullOrEmpty(clsSub) || ProtectedClassesContainers.Contains(clsSub)))
-                        return new SafetyVerdict(false, "禁止删除受保护 Classes 容器键的默认值");
-                }
-            }
-        }
 
         if (PathHasPrefix(norm, SandboxRegRoot))
             return new SafetyVerdict(true, "sandbox");

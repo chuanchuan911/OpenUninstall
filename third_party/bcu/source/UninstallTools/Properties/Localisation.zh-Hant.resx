@@ -1,5 +1,6 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
+  <!-- Modified by OpenUninstall (2026), Apache-2.0. Restore the MSI inventory count. -->
   <!-- 
     Microsoft ResX Schema 
     
@@ -446,7 +447,7 @@
     <value>掃瞄已安裝的MSI產品</value>
   </data>
   <data name="Progress_MSI_sub" xml:space="preserve">
-    <value>尋找應用程式GUID</value>
+    <value>已找到 {0} 個應用程式 GUID</value>
   </data>
   <data name="Progress_Registry" xml:space="preserve">
     <value>掃描註冊表以尋找移除程式...</value>

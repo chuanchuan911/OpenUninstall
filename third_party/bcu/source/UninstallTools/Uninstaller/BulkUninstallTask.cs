@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): avoid launching the daemon during simulation and blocking indefinitely on external MSI sessions.
 */
 
 using System;
@@ -20,7 +21,8 @@ namespace UninstallTools.Uninstaller
     {
         private readonly object _operationLock = new();
         private int _concurrentUninstallerCount = 1;
-        private bool _finished;
+        private volatile bool _finished;
+        private volatile bool _aborted;
         private Thread _workerThread;
 
         /// <exception cref="ArgumentNullException"><paramref name="taskList" /> is null.</exception>
@@ -47,7 +49,7 @@ namespace UninstallTools.Uninstaller
             Aborted = false;
         }
 
-        public bool Aborted { get; set; }
+        public bool Aborted { get => _aborted; set => _aborted = value; }
         public BulkUninstallConfiguration Configuration { get; }
 
         public bool Finished
@@ -74,6 +76,7 @@ namespace UninstallTools.Uninstaller
 
         public void Dispose()
         {
+            Aborted = true;
             OnStatusChanged = null;
             _finished = true;
         }
@@ -108,18 +111,8 @@ namespace UninstallTools.Uninstaller
             {
                 if (_workerThread != null && _workerThread.IsAlive)
                 {
-                    if (!_workerThread.Join(TimeSpan.FromSeconds(10)) && !Finished)
+                    if (!_workerThread.Join(TimeSpan.FromSeconds(10)))
                         return;
-                    
-                    //if (Finished)
-                    //{
-                    //    if (!_workerThread.Join(TimeSpan.FromSeconds(10)))
-                    //        _workerThread.Abort();
-                    //    else
-                    //        return;
-                    //}
-                    //else
-                    //    return;
                 }
 
                 Aborted = false;
@@ -137,8 +130,8 @@ namespace UninstallTools.Uninstaller
             if (targetList == null || configuration == null)
                 throw new ArgumentException("BulkUninstallTask is incomplete, this should not have happened.");
 
-            if (UninstallToolsGlobalConfig.UseQuietUninstallDaemon && configuration.PreferQuiet 
-                && AllUninstallersList.Any(x => x.IsSilentPossible))
+            if (!configuration.Simulate && UninstallToolsGlobalConfig.UseQuietUninstallDaemon && configuration.PreferQuiet
+                && AllUninstallersList.Any(x => x.IsSilentPossible && !Factory.ApplicationEntryTools.IsProvider(x.UninstallerEntry)))
                 StartAutomationDaemon();
 
             try
@@ -151,11 +144,12 @@ namespace UninstallTools.Uninstaller
                         if (Aborted)
                         {
                             AllUninstallersList.ForEach(x => x.SkipWaiting(false));
-                            break;
+                            return;
                         }
                         Thread.Sleep(500);
                     } while (AllUninstallersList.Count(x => x.IsRunning) >= ConcurrentUninstallerCount);
 
+                    if (Aborted) continue;
                     var running =
                         AllUninstallersList.Where(x => x.CurrentStatus == UninstallStatus.Uninstalling).ToList();
                     var runningTypes = running.Select(y => y.UninstallerEntry.UninstallerKind).ToList();
@@ -185,7 +179,7 @@ namespace UninstallTools.Uninstaller
                     }
                 }
 
-                if (AllUninstallersList.Any(x => x.CurrentStatus == UninstallStatus.Paused))
+                if (!Aborted && AllUninstallersList.Any(x => x.CurrentStatus == UninstallStatus.Paused))
                 {
                     Thread.Sleep(100);
                     goto StartOfLoop;
@@ -211,7 +205,10 @@ namespace UninstallTools.Uninstaller
                 }
 
                 if (_quietUninstallDaemonProcess != null && !_quietUninstallDaemonProcess.HasExited)
-                    _quietUninstallDaemonProcess.WaitForExit(7000);
+                {
+                    if (!_quietUninstallDaemonProcess.WaitForExit(7000))
+                        Trace.WriteLine("Automation daemon did not stop before the deadline.");
+                }
             }
             catch (SystemException ex)
             {
@@ -221,6 +218,7 @@ namespace UninstallTools.Uninstaller
                 catch (SystemException) { }
             }
 
+            _quietUninstallDaemonProcess?.Dispose();
             _quietUninstallDaemonProcess = null;
         }
 
@@ -234,7 +232,8 @@ namespace UninstallTools.Uninstaller
             {
                 try
                 {
-                    _quietUninstallDaemonProcess = Process.Start(UninstallToolsGlobalConfig.UninstallerAutomatizerPath, "/d");
+                    _quietUninstallDaemonProcess = Process.Start(UninstallToolsGlobalConfig.UninstallerAutomatizerPath, "/d")
+                        ?? throw new IOException("Automation daemon did not start.");
 
                     try
                     {
@@ -293,13 +292,6 @@ namespace UninstallTools.Uninstaller
                                   target.InstallLocation.StartsWith(x.InstallLocation, StringComparison.InvariantCultureIgnoreCase))))
                 return true;
 
-            if (target.UninstallerKind == UninstallerType.Msiexec)
-            {
-                var processes = Process.GetProcessesByName("msiexec");
-                if (processes.Length > 1)
-                    return true;
-            }
-
             return false;
         }
 
@@ -326,6 +318,7 @@ namespace UninstallTools.Uninstaller
                 case UninstallerType.Steam:
                 case UninstallerType.Nsis:
                 case UninstallerType.StoreApp:
+                case UninstallerType.Oculus:
                 case UninstallerType.SimpleDelete:
                     break;
 
@@ -337,7 +330,8 @@ namespace UninstallTools.Uninstaller
             foreach (var item in running)
             {
                 var x = item;
-                if (x == UninstallerType.InstallShield || x == UninstallerType.WindowsFeature || x == UninstallerType.SdbInst || x == UninstallerType.Unknown)
+                if (x == UninstallerType.InstallShield || x == UninstallerType.WindowsFeature || x == UninstallerType.SdbInst || x == UninstallerType.Unknown ||
+                    x == UninstallerType.PowerShell || x == UninstallerType.Chocolatey || x == UninstallerType.WindowsUpdate)
                     x = UninstallerType.Msiexec;
 
                 if (x == target)

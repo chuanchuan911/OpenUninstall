@@ -1,0 +1,258 @@
+[
+  {
+    "name": "obsidian-apps-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 350,
+    "elapsedMs": 8169,
+    "sha256": "60D93A77D1CDD710AD5E75029A1782293BD9BC038EAF190BC8B76AC4A01E795A"
+  },
+  {
+    "name": "obsidian-junk-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 119,
+    "elapsedMs": 5388,
+    "sha256": "379C9B773AE3FA3D552ECA1456B1B4C06630C2236DEA7DCF67C73E1C3BF93D1C"
+  },
+  {
+    "name": "obsidian-recovery-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 96,
+    "elapsedMs": 5311,
+    "sha256": "B96455453262AC71C1AE4BADE339CB24EDE852605ED31F54B97308C3046B0E2F"
+  },
+  {
+    "name": "obsidian-settings-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 227,
+    "elapsedMs": 5790,
+    "sha256": "5B0EE39C918567390241C706192CC49AA75DF79716E12E1570FFDD3340D7F724"
+  },
+  {
+    "name": "paper-apps-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 359,
+    "elapsedMs": 5918,
+    "sha256": "2A413C5A439DCFF32DAA39972892F9820DF09F82B9EE975BA59EC02930655295"
+  },
+  {
+    "name": "paper-junk-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 121,
+    "elapsedMs": 5745,
+    "sha256": "B070B8651B4CFA187FAAD6BCADCDE283346051602E92989C01E62722F6459678"
+  },
+  {
+    "name": "paper-recovery-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 96,
+    "elapsedMs": 5295,
+    "sha256": "9060D558CD30AC904282700C3EC31C7A632712F82626496FD03C77F4762F3B28"
+  },
+  {
+    "name": "paper-settings-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 234,
+    "elapsedMs": 4767,
+    "sha256": "C15869E41DD7DF201FF45B0E423F67947539C8E74E94826E2F54A693B43E369E"
+  },
+  {
+    "name": "nordic-apps-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 423,
+    "elapsedMs": 4259,
+    "sha256": "856B4BD8065B615F962D8589106C4328F2B26BAA39D2B17C76CA8C55A18BAC61"
+  },
+  {
+    "name": "nordic-junk-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 122,
+    "elapsedMs": 4995,
+    "sha256": "60BE2B6C51B322AA109A2B4113698DB4A002834B477CE370CF0BB9B225A2AE7A"
+  },
+  {
+    "name": "nordic-recovery-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 97,
+    "elapsedMs": 5576,
+    "sha256": "F10D950429A4495E8A42CAF2797146364CA7B9484540F26E3C73F525CF671C2F"
+  },
+  {
+    "name": "nordic-settings-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 235,
+    "elapsedMs": 5377,
+    "sha256": "551A6EB455BF9D72E3C72231E25FECDD5A05863F86605314DC02B65105938A25"
+  },
+  {
+    "name": "forest-apps-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 418,
+    "elapsedMs": 5212,
+    "sha256": "BF4917AA2416DD8082207912554F63CEDC355BF467D208AAC6D8FCA93A3A5753"
+  },
+  {
+    "name": "forest-junk-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 120,
+    "elapsedMs": 5698,
+    "sha256": "45FF90CA772C284A9C069B97775156C05DC2645559D8054182F95470529B0AA3"
+  },
+  {
+    "name": "forest-recovery-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 98,
+    "elapsedMs": 5325,
+    "sha256": "287E08C400F3766D934D6CC8C87E3BDCDADE52BB3046A2100D3DD7D55641F80A"
+  },
+  {
+    "name": "forest-settings-1220x780-100",
+    "width": 1220,
+    "height": 780,
+    "sampleColors": 229,
+    "elapsedMs": 5085,
+    "sha256": "FEB4977AABE3F658A0C06FD302C0C9A2CDDC4350E9FD684A0B936521200A7169"
+  },
+  {
+    "name": "paper-apps-980x620-100",
+    "width": 980,
+    "height": 620,
+    "sampleColors": 333,
+    "elapsedMs": 5685,
+    "sha256": "4911926A117B34EE2C0F8214A52FE42BDB9CCCD560EAD8FABD34015BC03266EA"
+  },
+  {
+    "name": "nordic-apps-1440x900-125",
+    "width": 1440,
+    "height": 900,
+    "sampleColors": 519,
+    "elapsedMs": 5191,
+    "sha256": "812D8CDB3062465C700958A1942B4A6018EA49FF8B8C58BF4455EC1001EB7730"
+  },
+  {
+    "name": "forest-apps-1920x1080-150",
+    "width": 1920,
+    "height": 1080,
+    "sampleColors": 571,
+    "elapsedMs": 5701,
+    "sha256": "96740ABC17567E583A0DF4EE6DCCB120BF6EC0F4ED5839810C1E652E4DE722A4"
+  },
+  {
+    "name": "obsidian-apps-1500x690-125",
+    "width": 1500,
+    "height": 690,
+    "sampleColors": 435,
+    "elapsedMs": 9533,
+    "sha256": "DAA1350BDF0914B35F03943618D5716DC907226F1C9DCAFCEC108B7989649BD1"
+  },
+  {
+    "name": "paper-junk-980x620-100",
+    "width": 980,
+    "height": 620,
+    "sampleColors": 109,
+    "elapsedMs": 4563,
+    "sha256": "29DC04ACCE10D2A05C9E6747066FF84206CC72D640EFC1B69B1075734AFC15F1"
+  },
+  {
+    "name": "nordic-junk-1440x900-125",
+    "width": 1440,
+    "height": 900,
+    "sampleColors": 154,
+    "elapsedMs": 4677,
+    "sha256": "462DAF8044BD56D011797124BBD757D5E9EF2CD72E51B866331DACBEB4F08263"
+  },
+  {
+    "name": "forest-junk-1920x1080-150",
+    "width": 1920,
+    "height": 1080,
+    "sampleColors": 140,
+    "elapsedMs": 5036,
+    "sha256": "0429EAB8C295ACAFC150000C61449429BF0D41B3C090FBAD584CB0B498CD654B"
+  },
+  {
+    "name": "obsidian-junk-1500x690-125",
+    "width": 1500,
+    "height": 690,
+    "sampleColors": 142,
+    "elapsedMs": 5833,
+    "sha256": "EE32E823224A0913B153233C503BB0740118C87D6D423F2A22D77FA57C35676B"
+  },
+  {
+    "name": "paper-recovery-980x620-100",
+    "width": 980,
+    "height": 620,
+    "sampleColors": 95,
+    "elapsedMs": 5991,
+    "sha256": "D3527B53A529BB2956428FB8497D78082830744210F1C9091C705F59C4CDD8CE"
+  },
+  {
+    "name": "nordic-recovery-1440x900-125",
+    "width": 1440,
+    "height": 900,
+    "sampleColors": 113,
+    "elapsedMs": 5260,
+    "sha256": "2B6D834E97AAD9A387327BB3739546B0B4EF2555142F8FB04F841E175419C198"
+  },
+  {
+    "name": "forest-recovery-1920x1080-150",
+    "width": 1920,
+    "height": 1080,
+    "sampleColors": 121,
+    "elapsedMs": 5582,
+    "sha256": "DE295380AC98377763E991512507D519F3E0C8E34244E207BB50F165E2833EE2"
+  },
+  {
+    "name": "obsidian-recovery-1500x690-125",
+    "width": 1500,
+    "height": 690,
+    "sampleColors": 101,
+    "elapsedMs": 5506,
+    "sha256": "7B51F4654D1F822837B4FDD9C20B6485D9D8F3D4A9AC7C9C4E634937F4E9C719"
+  },
+  {
+    "name": "paper-settings-980x620-100",
+    "width": 980,
+    "height": 620,
+    "sampleColors": 142,
+    "elapsedMs": 5809,
+    "sha256": "28F8BC19697A5F96293D224D7DCF2A7C42D414B50E47903F6AC6B774142C735C"
+  },
+  {
+    "name": "nordic-settings-1440x900-125",
+    "width": 1440,
+    "height": 900,
+    "sampleColors": 260,
+    "elapsedMs": 5593,
+    "sha256": "4F74E5DAD968D72CE0B7F3E274BCDCA3C71578433FA4BE6B48F409941FFA0C59"
+  },
+  {
+    "name": "forest-settings-1920x1080-150",
+    "width": 1920,
+    "height": 1080,
+    "sampleColors": 263,
+    "elapsedMs": 7381,
+    "sha256": "F44293C207EC58308F830DED2567D4E03E9F7933B3C5CC731FE4C559D217542E"
+  },
+  {
+    "name": "obsidian-settings-1500x690-125",
+    "width": 1500,
+    "height": 690,
+    "sampleColors": 214,
+    "elapsedMs": 5876,
+    "sha256": "C856EE870C06E105979649B74FD89BDBCD9AB8D89854E088AA92F3FBD7817D6C"
+  }
+]

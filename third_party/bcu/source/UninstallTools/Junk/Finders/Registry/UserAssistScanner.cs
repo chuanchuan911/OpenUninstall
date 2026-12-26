@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): fix malformed GUIDs and match decoded paths on directory boundaries.
 */
 
 using System;
@@ -13,25 +14,21 @@ using UninstallTools.Properties;
 
 namespace UninstallTools.Junk.Finders.Registry
 {
-    public class UserAssistScanner : IJunkCreator
+    public class UserAssistScanner : JunkCreatorBase
     {
-        public string CategoryName => Localisation.Junk_UserAssist_GroupName;
+        public override string CategoryName => Localisation.Junk_UserAssist_GroupName;
 
         private static readonly IEnumerable<string> UserAssistGuids = new[]
         {
             //GUIDs for Windows XP
             "{75048700-EF1F-11D0-9888-006097DEACF9}",
-            "{5E6AB780-7743-11CF-A12B-00AA004AE837",
+            "{5E6AB780-7743-11CF-A12B-00AA004AE837}",
             //GUIDs for Windows 7
             "{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}",
-            "{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}}"
+            "{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}"
         };
 
-        public void Setup(ICollection<ApplicationUninstallerEntry> allUninstallers)
-        {
-        }
-
-        public IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
+        public override IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
         {
             if (string.IsNullOrEmpty(target.InstallLocation))
                 yield break;
@@ -54,8 +51,7 @@ namespace UninstallTools.Junk.Finders.Registry
                             convertedName = KnownFolders.GetKnownFolderPath(g) + convertedName.Substring(guidEnd);
 
                         // Check for matches
-                        if (convertedName.StartsWith(target.InstallLocation,
-                            StringComparison.InvariantCultureIgnoreCase))
+                        if (OwnsPath(target, convertedName))
                         {
                             var junk = new RegistryValueJunk(key.Name, valueName, target, this);
                             junk.DisplayValueName = convertedName;

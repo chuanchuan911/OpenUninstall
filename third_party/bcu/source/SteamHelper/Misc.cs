@@ -1,6 +1,7 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): use the earliest delimiter when parsing a registered Steam protocol executable.
 */
 
 using System;
@@ -93,13 +94,13 @@ namespace SteamHelper
 
         public static int IndexOfAny(this string str, IEnumerable<char> chars, int startIndex)
         {
+            var earliest = -1;
             foreach (var c in chars)
             {
                 var i = str.IndexOf(c, startIndex);
-                if (i >= 0)
-                    return i;
+                if (i >= 0 && (earliest < 0 || i < earliest)) earliest = i;
             }
-            return -1;
+            return earliest;
         }
     }
 }

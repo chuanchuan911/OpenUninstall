@@ -54,7 +54,7 @@ class NativeBridge {
         const p = this.pending.get(rec.id);
         if (!p) return;
         this.pending.delete(rec.id);
-        if (rec.ok) p.resolve(rec.data);
+        if (rec.ok === true) p.resolve(rec.data);
         else p.reject(new Error(String(rec.error || "调用失败")));
       } else if (rec.type === "event" && typeof rec.event === "string") {
         const set = this.listeners.get(rec.event);
@@ -85,10 +85,10 @@ class NativeBridge {
     };
   }
 
-  public call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
+  public async call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
     this.ensureInit();
     if (!this.isNative) {
-      return Promise.resolve(this.browserFallback(method) as T);
+      return this.browserFallback(method) as T;
     }
     const id = `rpc_${this.seq++}_${Date.now()}`;
     return new Promise<T>((resolve, reject) => {
@@ -106,22 +106,8 @@ class NativeBridge {
   }
 
   private browserFallback(method: string): unknown {
-    if (method === "system.status") {
-      return {
-        isElevated: false,
-        appVersion: "2.0.1",
-        bcuEngineVersion: "6.3 (Apache-2.0)",
-        osVersion: "Windows 11 Preview",
-        sandboxDir: "C:\\Users\\Dev\\AppData\\Local\\OpenUninstall\\sandbox",
-        trashDir: "C:\\Users\\Dev\\AppData\\Local\\OpenUninstall\\trash",
-        backupDir: "C:\\Users\\Dev\\AppData\\Local\\OpenUninstall\\backups",
-        logsDir: "C:\\Users\\Dev\\AppData\\Local\\OpenUninstall\\logs",
-      } satisfies SystemStatus;
-    }
-    if (method === "apps.list" || method === "recovery.list" || method.startsWith("junk.scan")) {
-      return [];
-    }
-    return null;
+    if (method === "system.setThemeMode") return null;
+    throw new Error("此操作需要 OpenUninstall 桌面宿主");
   }
 
   // Typed API helpers
@@ -140,6 +126,8 @@ class NativeBridge {
       await this.call("system.copyText", { text });
     } else if (navigator.clipboard) {
       await navigator.clipboard.writeText(text);
+    } else {
+      throw new Error("无法访问剪贴板");
     }
   };
   relaunchAdmin = () => this.call("system.relaunchAdmin");
@@ -150,8 +138,12 @@ class NativeBridge {
   getAppCert = (appId: string) =>
     this.call<{ certPublisher: string; certValid: boolean | null }>("apps.getCert", { appId });
 
-  uninstallBatch = (appIds: string[], silent: boolean, autoScanJunk: boolean, allowCritical = false) =>
-    this.call<UninstallBatchResult>("apps.uninstallBatch", { appIds, silent, autoScanJunk, allowCritical });
+  uninstallBatch = (
+    appIds: string[], silent: boolean, autoScanJunk: boolean,
+    allowCritical: boolean, planTokens: Record<string, string>
+  ) => this.call<UninstallBatchResult>("apps.uninstallBatch", {
+    appIds, silent, autoScanJunk, allowCritical, planTokens,
+  });
 
   cancelUninstall = () => this.call("apps.cancelUninstall");
 

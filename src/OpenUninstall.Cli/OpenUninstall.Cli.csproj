@@ -16,14 +16,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\OpenUninstall.Core\OpenUninstall.Core.csproj" />
+    <InternalsVisibleTo Include="OpenUninstall.Tests" />
   </ItemGroup>
 
-  <Target Name="CopyBcuHelpersCli" AfterTargets="Build">
-    <ItemGroup>
-      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\StoreAppHelper.*" />
-      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\SteamHelper.*" />
-      <BcuHelperFiles Include="..\..\third_party\bcu\bin\Release\x64\OculusHelper.*" />
-    </ItemGroup>
-    <Copy SourceFiles="@(BcuHelperFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-  </Target>
+  <Import Project="..\BcuHelpers.targets" />
+
 </Project>

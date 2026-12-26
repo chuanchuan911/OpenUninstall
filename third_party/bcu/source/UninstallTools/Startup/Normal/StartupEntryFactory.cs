@@ -1,6 +1,8 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): never create missing Run keys on enumeration failures.
+    Modified by OpenUninstall (2026): read the launch target and its original identity together.
 */
 
 using System;
@@ -9,7 +11,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security;
-using Klocman.Extensions;
 using Klocman.Forms.Tools;
 using Klocman.Native;
 using Klocman.Tools;
@@ -74,14 +75,14 @@ namespace UninstallTools.Startup.Normal
                 StartupEntry result;
                 try
                 {
-                    result = new StartupEntry(point, Path.GetFileName(name), WindowsTools.ResolveShortcut(name));
+                    result = new StartupEntry(point, Path.GetFileName(name), null);
                 }
                 catch (Exception ex)
                 {
                     PremadeDialogs.GenericError(ex);
                     continue;
                 }
-                yield return result;
+                if (!string.IsNullOrEmpty(result.Command)) yield return result;
             }
         }
 
@@ -99,13 +100,10 @@ namespace UninstallTools.Startup.Normal
                     {
                         foreach (var name in rKey.GetValueNames())
                         {
-                            var result = rKey.GetStringSafe(name);
-                            if (string.IsNullOrEmpty(result))
-                                continue;
-
                             try
                             {
-                                results.Add(new StartupEntry(point, name, result));
+                                var entry = new StartupEntry(point, name, null);
+                                if (!string.IsNullOrEmpty(entry.Command)) results.Add(entry);
                             }
                             catch (Exception ex)
                             {
@@ -115,12 +113,7 @@ namespace UninstallTools.Startup.Normal
                     }
                 }
             }
-            catch (ArgumentException)
-            {
-                // Key doesn't exist, create it
-                RegistryTools.CreateSubKeyRecursively(point.Path)?.Close();
-            }
-            catch (SecurityException ex)
+            catch (Exception ex) when (ex is SecurityException or ArgumentException or UnauthorizedAccessException or IOException)
             {
                 Trace.WriteLine(@"Failed to process startup entries: " + ex);
             }

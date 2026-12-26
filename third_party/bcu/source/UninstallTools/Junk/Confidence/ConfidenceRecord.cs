@@ -1,6 +1,7 @@
 /*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): support numeric evidence without a reason.
 */
 
 namespace UninstallTools.Junk.Confidence
@@ -34,7 +35,7 @@ namespace UninstallTools.Junk.Confidence
 
         public override int GetHashCode()
         {
-            return Change.GetHashCode() ^ Reason.GetHashCode();
+            return Change.GetHashCode() ^ (Reason?.GetHashCode() ?? 0);
         }
     }
 }

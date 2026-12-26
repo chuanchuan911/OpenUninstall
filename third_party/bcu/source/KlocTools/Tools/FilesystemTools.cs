@@ -1,9 +1,11 @@
 ﻿/*
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
+    Modified by OpenUninstall (2026): read the machine type at the declared PE header offset.
 */
 
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
@@ -25,41 +27,32 @@ namespace Klocman.Tools
                 throw new IOException("Not a Windows .exe file.");
             }
 
-            using (var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Span<byte> dos = stackalloc byte[64];
+            Span<byte> pe = stackalloc byte[24]; // Signature and COFF file header
+            try
             {
-                stream.Position = 0x3c;
-                var fileData = new byte[1024];
-
-                var bytesRead = stream.Read(fileData, 0, 1024);
-
-                for (var i = 0; i < bytesRead; i++)
-                {
-                    // Look for the PE signature (PE\0\0)
-                    if (i + 5 >= bytesRead) break;
-                    if (fileData[i] != 0x50) continue;
-                    if (fileData[i + 1] != 0x45 || fileData[i + 2] != 0 || fileData[i + 3] != 0) continue;
-
-                    // Join two bytes representing the architecture
-                    var machineId = fileData[i + 5] << 8 | fileData[i + 4];
-                    switch (machineId)
-                    {
-                        case 0x8664:
-                            return MachineType.X64;
-                        case 0x14c:
-                            return MachineType.X86;
-                        case 0x200:
-                            return MachineType.Ia64;
-                        case 0xaa64:
-                        case 0xA641:
-                        case 0xA64E:
-                            return MachineType.ARM64;
-                        default:
-                            return MachineType.Unknown;
-                    }
-                }
+                stream.ReadExactly(dos);
+                if (!dos.StartsWith("MZ"u8)) return MachineType.Unknown;
+                var offset = BinaryPrimitives.ReadInt32LittleEndian(dos[0x3c..]);
+                if (offset < dos.Length || offset > stream.Length - pe.Length) return MachineType.Unknown;
+                stream.Position = offset;
+                stream.ReadExactly(pe);
+            }
+            catch (EndOfStreamException)
+            {
+                return MachineType.Unknown;
             }
 
-            return MachineType.Unknown;
+            if (!pe.StartsWith("PE\0\0"u8)) return MachineType.Unknown;
+            return BinaryPrimitives.ReadUInt16LittleEndian(pe[4..]) switch
+            {
+                0x8664 => MachineType.X64,
+                0x14c => MachineType.X86,
+                0x200 => MachineType.Ia64,
+                0xaa64 or 0xA641 or 0xA64E => MachineType.ARM64,
+                _ => MachineType.Unknown
+            };
         }
 
         public static void CopyRecursive(string sourcePath, string targetPath)

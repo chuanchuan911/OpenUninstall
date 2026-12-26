@@ -2,6 +2,7 @@
     Copyright (c) 2017 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
     Modified by OpenUninstall (2026): open HKLM\SOFTWARE\Microsoft\Tracing read-only during junk scanning.
+    Modified by OpenUninstall (2026): only show unique executable names as manual tracing candidates.
 */
 
 using System;
@@ -10,43 +11,19 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security;
-using Klocman.Extensions;
 using UninstallTools.Junk.Confidence;
 using UninstallTools.Junk.Containers;
 using UninstallTools.Properties;
 
 namespace UninstallTools.Junk.Finders.Registry
 {
-    public class DebugTracingScanner : IJunkCreator
+    public class DebugTracingScanner : JunkCreatorBase
     {
-        public void Setup(ICollection<ApplicationUninstallerEntry> allUninstallers)
-        {
-        }
-
-        public IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
+        public override IEnumerable<IJunkResult> FindJunk(ApplicationUninstallerEntry target)
         {
             var returnList = new List<IJunkResult>();
 
             if (string.IsNullOrEmpty(target.InstallLocation))
-                return returnList;
-
-            string pathRoot;
-
-            try
-            {
-                pathRoot = Path.GetPathRoot(target.InstallLocation) ?? throw new ArgumentException("No path root for " + target.InstallLocation);
-            }
-            catch (SystemException ex)
-            {
-                Trace.WriteLine(ex);
-                return returnList;
-            }
-
-            var unrootedLocation = pathRoot.Length >= 1
-                ? target.InstallLocation.Replace(pathRoot, string.Empty)
-                : target.InstallLocation;
-
-            if (string.IsNullOrEmpty(unrootedLocation.Trim()))
                 return returnList;
 
             try
@@ -55,19 +32,19 @@ namespace UninstallTools.Junk.Finders.Registry
                 {
                     if (key != null && target.SortedExecutables != null)
                     {
-                        var exeNames = target.SortedExecutables.Select(Path.GetFileNameWithoutExtension).ToList();
+                        var exeNames = UniqueExecutables(target).Select(Path.GetFileNameWithoutExtension).ToList();
 
                         foreach (var keyGroup in key.GetSubKeyNames()
-                            .Where(x => x.EndsWith("_RASAPI32") || x.EndsWith("_RASMANCS"))
-                            .Select(name => new {name, trimmed = name.Substring(0, name.LastIndexOf('_'))})
-                            .GroupBy(x => x.trimmed))
+                            .Select(name => new {name, trimmed = TracingScanner.TraceName(name)})
+                            .Where(x => x.trimmed != null)
+                            .GroupBy(x => x.trimmed, StringComparer.OrdinalIgnoreCase))
                         {
-                            if (exeNames.Contains(keyGroup.Key, StringComparison.InvariantCultureIgnoreCase))
+                            if (exeNames.Contains(keyGroup.Key, StringComparer.OrdinalIgnoreCase))
                             {
                                 foreach (var keyName in keyGroup)
                                 {
                                     var junk = new RegistryKeyJunk(Path.Combine(key.Name, keyName.name), target, this);
-                                    junk.Confidence.Add(ConfidenceRecords.ExplicitConnection);
+                                    junk.Confidence.Add(ConfidenceRecords.ProductNamePerfectMatch);
                                     returnList.Add(junk);
                                 }
                             }
@@ -86,6 +63,6 @@ namespace UninstallTools.Junk.Finders.Registry
             return returnList;
         }
 
-        public string CategoryName => Localisation.Junk_DebugTracing_GroupName;
+        public override string CategoryName => Localisation.Junk_DebugTracing_GroupName;
     }
 }

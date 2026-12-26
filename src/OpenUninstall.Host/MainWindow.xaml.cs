@@ -1,11 +1,9 @@
-using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
-using System.Web;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using OpenUninstall.Core;
 
@@ -13,118 +11,127 @@ namespace OpenUninstall.Host;
 
 public partial class MainWindow : Window
 {
-    private const int WM_NCLBUTTONDOWN = 0x00A1;
-    private const int HTCAPTION = 0x0002;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
-
-    [DllImport("user32.dll")]
-    private static extern bool ReleaseCapture();
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern IntPtr ILCreateFromPathW(string pszPath);
+    private readonly BcuEngineService _engine;
+    private readonly StartupOptions _options;
+    private readonly HostPolicy _policy;
+    private readonly HostLifetime _lifetime = new();
+    private readonly DispatcherTimer _startupTimer = new() { Interval = TimeSpan.FromSeconds(60) };
+    private readonly SemaphoreSlim _iconWorkers = new(4);
+    private readonly TaskCompletionSource<bool> _pageReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private ulong? _entryNavigation;
+    private bool _closed;
+    private bool _shutdownQueued;
+    private const string BusyMessage = "任务正在进行中，请等待卸载、清理、还原或管理员重启完成。";
 
-    [DllImport("shell32.dll", ExactSpelling = true)]
-    private static extern int SHOpenFolderAndSelectItems(IntPtr pidlFolder, uint cidl, IntPtr apidl, uint dwFlags);
+    internal bool IsBusy => _lifetime.Busy(_engine.IsMutationInProgress);
 
-    [DllImport("shell32.dll", ExactSpelling = true)]
-    private static extern void ILFree(IntPtr pidl);
-
-    private readonly BcuEngineService _engine = new();
-    private readonly string[] _startupArgs;
-    private readonly JsonSerializerOptions _jsonOpts = new()
+    internal MainWindow(StartupOptions options)
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
-    };
-
-    private bool _isOffscreen;
-    private string? _autoShotPath;
-    private int _autoShotDelayMs = 2600;
-    private string _initialTheme = "";
-    private string _initialView = "";
-    private string _initialQuery = "";
-    private string _initialSelect = "";
-
-    public MainWindow(string[] args)
-    {
-        _startupArgs = args;
+        _options = options;
+#if DEBUG
+        const bool debug = true;
+#else
+        const bool debug = false;
+#endif
+        _policy = new HostPolicy(options, Environment.GetEnvironmentVariable("OU_DEV_URL"), debug,
+            BcuEngineService.IsElevated());
         InitializeComponent();
-        ParseArgs(args);
-        // 窗口启动即并行预热已装程序列表，与 WebView2 初始化完全重叠，显著缩短首屏呈现耗时
-        _ = _engine.ListAppsAsync(forceRefresh: false, includeSystem: false, scanDrives: false);
+        ApplyInitialBounds();
+        if (options.Offscreen)
+        {
+            Title = "OpenUninstall (offscreen)";
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = SystemParameters.VirtualScreenLeft - Width - 100;
+            Top = SystemParameters.VirtualScreenTop;
+            ShowActivated = false;
+            ShowInTaskbar = false;
+        }
+        if (!LocalResourcePath.TryValidate(CorePaths.BaseDataDir, out _, allowMissing: true))
+            throw new IOException("无效的本地数据目录");
+        _engine = new BcuEngineService();
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         StateChanged += OnWindowStateChanged;
         Closing += OnWindowClosing;
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _pageReady.TrySetResult(false);
+            _startupTimer.Stop();
+            WebView.Dispose();
+        };
+        _startupTimer.Tick += (_, _) => Fail("WebView2Timeout", new TimeoutException("WebView2 初始化或截图超时"));
+    }
+
+    private void ApplyInitialBounds()
+    {
+        var work = SystemParameters.WorkArea;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var bounds = _options.InitialBounds(work.Width, work.Height, dpi.DpiScaleX, dpi.DpiScaleY);
+        MinWidth = bounds.MinWidth;
+        MinHeight = bounds.MinHeight;
+        Width = bounds.Width;
+        Height = bounds.Height;
     }
 
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (_isOffscreen || !_engine.IsMutationInProgress)
-            return;
-
-        var res = System.Windows.MessageBox.Show(
-            "当前有卸载、残留清理或还原任务正在执行中。\n强行退出可能导致文件或回滚清单（manifest.json）处于未完成状态。\n\n确定仍要立即关闭 OpenUninstall 吗？",
-            "OpenUninstall 任务保护",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning,
-            MessageBoxResult.No);
-
-        if (res != MessageBoxResult.Yes)
-            e.Cancel = true;
+        if (_lifetime.TryClose(_engine.IsMutationInProgress)) return;
+        e.Cancel = true;
+        if (!_options.Automation && !_lifetime.Failed)
+            System.Windows.MessageBox.Show(this, BusyMessage, "OpenUninstall 任务保护",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
-    private void ParseArgs(string[] args)
+    internal void Fail(string source, Exception error)
     {
-        for (var i = 0; i < args.Length; i++)
+        AuditLogService.WriteCrash(source, error);
+        if (_closed || _lifetime.Failed) return;
+        _lifetime.Fail();
+        _pageReady.TrySetResult(false);
+        _startupTimer.Stop();
+        if (!_options.Automation)
         {
-            var a = args[i].ToLowerInvariant();
-            if (a == "--offscreen")
+            Dispatcher.BeginInvoke(() =>
             {
-                _isOffscreen = true;
-                WindowStartupLocation = WindowStartupLocation.Manual;
-                Left = -3200;
-                Top = 80;
-                ShowActivated = false;
-            }
-            else if (a == "--theme" && i + 1 < args.Length)
-            {
-                _initialTheme = args[++i];
-            }
-            else if (a == "--view" && i + 1 < args.Length)
-            {
-                _initialView = args[++i];
-            }
-            else if (a == "--query" && i + 1 < args.Length)
-            {
-                _initialQuery = args[++i];
-            }
-            else if (a == "--select" && i + 1 < args.Length)
-            {
-                _initialSelect = args[++i];
-            }
-            else if (a == "--screenshot" && i + 1 < args.Length)
-            {
-                _autoShotPath = args[++i];
-            }
-            else if (a == "--delay" && i + 1 < args.Length && int.TryParse(args[++i], out var d))
-            {
-                _autoShotDelayMs = Math.Clamp(d, 500, 15000);
-            }
+                if (!_closed)
+                    System.Windows.MessageBox.Show(this, $"运行失败：{error.Message}\n程序将在当前写入任务结束后退出。",
+                        "OpenUninstall", MessageBoxButton.OK, MessageBoxImage.Error);
+            });
         }
+        QueueShutdownIfReady();
+    }
+
+    // 在 WebView2 回调返回后再销毁控件。异常也必须等到写入完成，不能绕过 Closing。
+    private void QueueShutdownIfReady()
+    {
+        if (_closed || _shutdownQueued || (!_lifetime.Failed && !_lifetime.Closing) ||
+            !_lifetime.TryClose(_engine.IsMutationInProgress)) return;
+        _shutdownQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (_closed) return;
+            if (_lifetime.Failed) System.Windows.Application.Current.Shutdown(1);
+            else Close();
+        });
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
-        var isLight = _initialTheme.Equals("paper", StringComparison.OrdinalIgnoreCase) ||
-                      _initialTheme.Equals("light", StringComparison.OrdinalIgnoreCase);
+        if (_options.Offscreen)
+        {
+            // Re-evaluate after creating the HWND on the selected monitor.
+            ApplyInitialBounds();
+            Left = SystemParameters.VirtualScreenLeft - Width - 100;
+        }
+        var isLight = _options.Theme.Equals("paper", StringComparison.OrdinalIgnoreCase) ||
+                      _options.Theme.Equals("light", StringComparison.OrdinalIgnoreCase);
         ApplyNativeFrame(isDark: !isLight);
     }
 
@@ -135,490 +142,193 @@ public partial class MainWindow : Window
         {
             var darkVal = isDark ? 1 : 0;
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkVal, sizeof(int));
-            var corner = 2; // DWMWCP_ROUND (Windows 11 圆角)
+            var corner = 2;
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
         }
 
         var hex = bgHex ?? (isDark ? "#0A0A0B" : "#FAF9F7");
-        try
-        {
-            var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
-            var brush = new SolidColorBrush(color);
-            Background = brush;
-            RootGrid.Background = brush;
-            WebView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, color.R, color.G, color.B);
-        }
-        catch { }
+        if (hex.Length != 7 || hex[0] != '#' || !hex.Skip(1).All(char.IsAsciiHexDigit))
+            throw new ArgumentException("无效的主题颜色");
+        var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
+        var brush = new SolidColorBrush(color);
+        Background = brush;
+        RootGrid.Background = brush;
+        WebView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, color.R, color.G, color.B);
     }
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
-        // 最大化时补偿 Win32 无边框窗口溢出边缘
         RootGrid.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
         PushEvent("windowState", new { maximized = WindowState == WindowState.Maximized });
     }
 
+    private async Task WarmupAsync()
+    {
+        try { await _engine.ListAppsAsync(forceRefresh: false, includeSystem: false, scanDrives: false); }
+        catch (Exception ex) { AuditLogService.WriteCrash("ListAppsWarmup", ex); }
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        Loaded -= OnLoaded;
+        _startupTimer.Start();
         try
         {
-            var userDataDir = Path.Combine(CorePaths.BaseDataDir, "webview2");
+            var wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+            if (!_policy.Development && (!LocalResourcePath.TryValidate(Path.Combine(wwwroot, "index.html"), out var index) ||
+                !File.Exists(index)))
+                throw new FileNotFoundException("缺少有效的本地界面文件 wwwroot\\index.html，请重新构建或解压完整程序包");
+
+            var profile = _policy.Development ? "webview2-dev" : _options.Automation ? "webview2-preview" :
+                BcuEngineService.IsElevated() ? "webview2-admin" : "webview2";
+            var userDataDir = Path.Combine(CorePaths.BaseDataDir, profile);
+            if (!LocalResourcePath.TryValidate(userDataDir, out _, allowMissing: true))
+                throw new IOException("无效的 WebView2 用户数据目录");
             Directory.CreateDirectory(userDataDir);
+            _ = WarmupAsync();
             var env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
+            if (!_lifetime.Accepting) return;
             await WebView.EnsureCoreWebView2Async(env);
+            if (!_lifetime.Accepting) return;
 
             var core = WebView.CoreWebView2;
-            var devUriAllowed = TryGetAllowedDevUri(out var allowedDevUri);
             core.Settings.AreDefaultContextMenusEnabled = false;
-#if DEBUG
-            core.Settings.AreDevToolsEnabled = true;
-#else
-            core.Settings.AreDevToolsEnabled = devUriAllowed;
-#endif
+            core.Settings.AreDevToolsEnabled = _policy.Development;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.Settings.AreHostObjectsAllowed = false;
-
-            // 防止拖拽外部文件、弹窗、iframe 或意外链接导航离开本地应用沙箱
-            core.NewWindowRequested += (_, nwArgs) => nwArgs.Handled = true;
-            core.NavigationStarting += (_, navArgs) =>
+            core.Settings.AreDefaultScriptDialogsEnabled = false;
+            core.Settings.IsBuiltInErrorPageEnabled = false;
+            core.Settings.IsPasswordAutosaveEnabled = false;
+            core.Settings.IsGeneralAutofillEnabled = false;
+            core.Settings.IsSwipeNavigationEnabled = false;
+            core.NewWindowRequested += (_, args) => args.Handled = true;
+            core.FrameNavigationStarting += (_, args) => args.Cancel = true;
+            core.PermissionRequested += (_, args) =>
             {
-                if (!IsAllowedOrigin(navArgs.Uri))
-                    navArgs.Cancel = true;
+                args.State = CoreWebView2PermissionState.Deny;
+                args.SavesInProfile = false;
             };
-            core.FrameNavigationStarting += (_, navArgs) =>
+            core.DownloadStarting += (_, args) => { args.Cancel = true; args.Handled = true; };
+            core.LaunchingExternalUriScheme += (_, args) => args.Cancel = true;
+            core.BasicAuthenticationRequested += (_, args) => args.Cancel = true;
+            core.NavigationStarting += (_, args) =>
             {
-                if (!IsAllowedOrigin(navArgs.Uri))
-                    navArgs.Cancel = true;
+                if (_entryNavigation.HasValue || args.IsRedirected || !_policy.IsEntry(args.Uri))
+                    args.Cancel = true;
+                else
+                    _entryNavigation = args.NavigationId;
             };
-
-            // 注册独立图标主机拦截器（不绑定磁盘目录，确保 WebResourceRequested 100% 接管）：https://icons.openuninstall.local/icon?id=...
-            core.AddWebResourceRequestedFilter("https://icons.openuninstall.local/*", CoreWebView2WebResourceContext.All);
+            core.ProcessFailed += (_, args) =>
+            {
+                var failure = new InvalidOperationException($"WebView2 进程异常 ({args.ProcessFailedKind})");
+                if (args.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited
+                    or CoreWebView2ProcessFailedKind.RenderProcessExited)
+                    Fail("WebView2Process", failure);
+                else
+                    AuditLogService.WriteCrash("WebView2Process", failure);
+            };
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += OnWebResourceRequested;
             core.WebMessageReceived += OnWebMessageReceived;
-
-            var wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
-            if (!Directory.Exists(wwwroot))
-            {
-                // 开发模式回退到仓库 web/dist
-                var devDist = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "web", "dist"));
-                if (Directory.Exists(devDist)) wwwroot = devDist;
-            }
-
-            if (Directory.Exists(wwwroot))
-            {
-                core.SetVirtualHostNameToFolderMapping(
-                    "app.local", wwwroot, CoreWebView2HostResourceAccessKind.Allow);
-            }
-
-            var baseUrl = devUriAllowed && allowedDevUri != null
-                ? allowedDevUri.ToString().TrimEnd('/')
-                : "https://app.local";
-
-            var qs = new List<string>();
-            if (!string.IsNullOrWhiteSpace(_initialTheme)) qs.Add("theme=" + Uri.EscapeDataString(_initialTheme));
-            if (!string.IsNullOrWhiteSpace(_initialView)) qs.Add("view=" + Uri.EscapeDataString(_initialView));
-            if (!string.IsNullOrWhiteSpace(_initialQuery)) qs.Add("query=" + Uri.EscapeDataString(_initialQuery));
-            if (!string.IsNullOrWhiteSpace(_initialSelect)) qs.Add("select=" + Uri.EscapeDataString(_initialSelect));
-            var url = qs.Count > 0 ? $"{baseUrl}/index.html?{string.Join("&", qs)}" : $"{baseUrl}/index.html";
+            if (!_policy.Development)
+                core.SetVirtualHostNameToFolderMapping("app.local", wwwroot, CoreWebView2HostResourceAccessKind.Deny);
 
             core.NavigationCompleted += OnNavigationCompleted;
-            core.Navigate(url);
+            core.Navigate(_policy.EntryUrl);
         }
         catch (Exception ex)
         {
-            System.Windows.MessageBox.Show($"初始化 WebView2 失败：{ex.Message}", "OpenUninstall", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (!_closed) Fail("WebView2Init", ex);
         }
     }
 
     private async void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_autoShotPath))
-            return;
-
-        var target = _autoShotPath;
-        _autoShotPath = null; // 仅截一次
-        await Task.Delay(_autoShotDelayMs);
+        if (_closed || _entryNavigation != e.NavigationId) return;
         try
         {
-            var dir = Path.GetDirectoryName(Path.GetFullPath(target));
-            if (!string.IsNullOrWhiteSpace(dir))
-                Directory.CreateDirectory(dir);
-            using var fs = File.Create(target);
-            await WebView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, fs);
+            var core = WebView.CoreWebView2;
+            if (_options.Offscreen)
+                WebView.ZoomFactor = _options.PreviewZoom / 100.0;
+            else if (MinWidth < 980)
+                WebView.ZoomFactor = Math.Max(0.25, MinWidth / 980);
+            core.NavigationCompleted -= OnNavigationCompleted;
+            if (!_policy.NavigationSucceeded(e.IsSuccess, e.HttpStatusCode, core.Source))
+                throw new IOException($"本地界面加载失败 ({e.WebErrorStatus}, HTTP {e.HttpStatusCode})");
+
+            // 入口 HTML 成功不代表脚本已启动。等待前端完成首次状态请求，缺失脚本等由启动计时器兜底。
+            if (!await _pageReady.Task || !_lifetime.Accepting) return;
+            if (_options.Automation)
+            {
+                await Task.Delay(_options.DelayMs);
+                if (_closed || !_lifetime.Accepting) return;
+                if (_options.Screenshot is { } target)
+                {
+                    using var stream = new MemoryStream();
+                    await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+                    if (_closed || !_lifetime.Accepting) return;
+                    StartupOptions.SaveScreenshot(target, stream);
+                }
+                _lifetime.TryClose(_engine.IsMutationInProgress);
+                QueueShutdownIfReady();
+            }
+            _startupTimer.Stop();
         }
         catch (Exception ex)
         {
-            File.WriteAllText(target + ".err.txt", ex.ToString());
-        }
-        finally
-        {
-            Dispatcher.Invoke(Close);
+            if (!_closed) Fail("WebView2Navigation", ex);
         }
     }
 
-    private void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    private async void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
+        CoreWebView2Deferral? deferral = null;
         try
         {
-            var uri = new Uri(e.Request.Uri);
-            var query = HttpUtility.ParseQueryString(uri.Query);
-            var id = query["id"] ?? "";
-            var pngBytes = _engine.GetAppRealIconPng(id);
-            if (pngBytes == null || pngBytes.Length == 0)
+            var url = e.Request.Uri;
+            var method = e.Request.Method;
+            if (method == "GET" && _policy.AllowsResource(url)) return;
+            var env = WebView.CoreWebView2.Environment;
+            if (!_policy.IsEntry(WebView.CoreWebView2.Source) ||
+                !HostPolicy.TryGetIconId(method, url, out var id))
             {
-                e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(
-                    Stream.Null, 404, "Not Found", "Access-Control-Allow-Origin: *");
+                e.Response = env.CreateWebResourceResponse(Stream.Null, 403, "Forbidden", "Cache-Control: no-store");
                 return;
             }
-            var ms = new MemoryStream(pngBytes);
-            e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(
-                ms, 200, "OK", "Content-Type: image/png\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: public, max-age=3600");
-        }
-        catch
-        {
-            e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(
-                Stream.Null, 404, "Not Found", "");
-        }
-    }
 
-    private void PushEvent(string eventName, object payload)
-    {
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (WebView.CoreWebView2 == null) return;
-            var json = JsonSerializer.Serialize(new { type = "event", @event = eventName, data = payload }, _jsonOpts);
-            WebView.CoreWebView2.PostWebMessageAsJson(json);
-        });
-    }
-
-    private void SendResponse(string id, bool ok, object? data = null, string? error = null)
-    {
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (WebView.CoreWebView2 == null) return;
-            var json = JsonSerializer.Serialize(new { type = "response", id, ok, data, error }, _jsonOpts);
-            WebView.CoreWebView2.PostWebMessageAsJson(json);
-        });
-    }
-
-    private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
-    {
-        if (!IsAllowedOrigin(e.Source))
-            return;
-
-        string reqId = "";
-        try
-        {
-            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
-            var root = doc.RootElement;
-            reqId = root.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
-            var method = root.TryGetProperty("method", out var mEl) ? mEl.GetString() ?? "" : "";
-            var hasParams = root.TryGetProperty("params", out var pEl);
-
-            switch (method)
+            deferral = e.GetDeferral();
+            byte[]? png;
+            await _iconWorkers.WaitAsync();
+            try
             {
-                case "window.minimize":
-                    WindowState = WindowState.Minimized;
-                    SendResponse(reqId, true);
-                    break;
-
-                case "window.toggleMaximize":
-                    WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-                    SendResponse(reqId, true, new { maximized = WindowState == WindowState.Maximized });
-                    break;
-
-                case "window.close":
-                    SendResponse(reqId, true);
-                    Close();
-                    break;
-
-                case "window.startDrag":
-                    ReleaseCapture();
-                    SendMessage(new WindowInteropHelper(this).Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
-                    SendResponse(reqId, true);
-                    break;
-
-                case "system.status":
-                    SendResponse(reqId, true, _engine.GetSystemStatus());
-                    break;
-
-                case "system.setThemeMode":
-                {
-                    var isDark = hasParams && pEl.TryGetProperty("isDark", out var dEl) ? dEl.GetBoolean() : true;
-                    var bgHex = hasParams && pEl.TryGetProperty("bgHex", out var bEl) ? bEl.GetString() : null;
-                    ApplyNativeFrame(isDark, bgHex);
-                    SendResponse(reqId, true);
-                    break;
-                }
-
-                case "system.revealPath":
-                {
-                    var path = hasParams && pEl.TryGetProperty("path", out var pathEl) ? pathEl.GetString() ?? "" : "";
-                    var ok = RevealPath(path);
-                    SendResponse(reqId, ok, null, ok ? null : "路径不存在或无法打开");
-                    break;
-                }
-
-                case "system.openFolder":
-                {
-                    var path = hasParams && pEl.TryGetProperty("path", out var pathEl) ? pathEl.GetString() ?? "" : "";
-                    var ok = OpenFolderSafe(path);
-                    SendResponse(reqId, ok, null, ok ? null : "无效或不允许创建的目录");
-                    break;
-                }
-
-                case "system.copyText":
-                {
-                    var text = hasParams && pEl.TryGetProperty("text", out var tEl) ? tEl.GetString() ?? "" : "";
-                    System.Windows.Clipboard.SetText(text);
-                    SendResponse(reqId, true);
-                    break;
-                }
-
-                case "system.relaunchAdmin":
-                {
-                    var exePath = Environment.ProcessPath;
-                    if (!string.IsNullOrWhiteSpace(exePath))
-                    {
-                        try
-                        {
-                            Process.Start(new ProcessStartInfo(exePath) { UseShellExecute = true, Verb = "runas" });
-                            SendResponse(reqId, true);
-                            Close();
-                        }
-                        catch (System.ComponentModel.Win32Exception wex) when (wex.NativeErrorCode == 1223)
-                        {
-                            SendResponse(reqId, false, null, "已取消管理员提权");
-                        }
-                    }
-                    else SendResponse(reqId, false, null, "无法定位主程序路径");
-                    break;
-                }
-
-                case "apps.list":
-                {
-                    var forceRefresh = hasParams && pEl.TryGetProperty("forceRefresh", out var fr) && fr.GetBoolean();
-                    var includeSystem = hasParams && pEl.TryGetProperty("includeSystem", out var inc) && inc.GetBoolean();
-                    var scanDrives = hasParams && pEl.TryGetProperty("scanDrives", out var sd) && sd.GetBoolean();
-                    var apps = await _engine.ListAppsAsync(forceRefresh, includeSystem, scanDrives,
-                        ev => PushEvent("progress", ev));
-                    SendResponse(reqId, true, apps);
-                    break;
-                }
-
-                case "apps.getCert":
-                {
-                    var appId = hasParams && pEl.TryGetProperty("appId", out var appIdEl) ? appIdEl.GetString() ?? "" : "";
-                    var (pub, valid) = await Task.Run(() => _engine.GetAppCertificate(appId));
-                    SendResponse(reqId, true, new { certPublisher = pub, certValid = valid });
-                    break;
-                }
-
-                case "apps.uninstallBatch":
-                {
-                    var ids = hasParams && pEl.TryGetProperty("appIds", out var idsEl)
-                        ? idsEl.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToList()
-                        : new List<string>();
-                    var silent = !hasParams || !pEl.TryGetProperty("silent", out var silEl) || silEl.GetBoolean();
-                    var autoJunk = !hasParams || !pEl.TryGetProperty("autoScanJunk", out var ajEl) || ajEl.GetBoolean();
-                    var allowCritical = hasParams && pEl.TryGetProperty("allowCritical", out var acEl) && acEl.GetBoolean();
-                    var res = await _engine.UninstallBatchAsync(ids, silent, autoJunk, allowReal: true,
-                        ev => PushEvent("progress", ev), allowCritical: allowCritical);
-                    SendResponse(reqId, true, res);
-                    break;
-                }
-
-                case "apps.cancelUninstall":
-                {
-                    _engine.CancelActiveUninstallWait();
-                    SendResponse(reqId, true);
-                    break;
-                }
-
-                case "junk.scanByApps":
-                {
-                    var ids = hasParams && pEl.TryGetProperty("appIds", out var idsEl)
-                        ? idsEl.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToList()
-                        : new List<string>();
-                    var junk = await _engine.ScanJunkByAppIdsAsync(ids, ev => PushEvent("progress", ev));
-                    SendResponse(reqId, true, junk);
-                    break;
-                }
-
-                case "junk.scanByName":
-                {
-                    var name = hasParams && pEl.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? "" : "";
-                    var pub = hasParams && pEl.TryGetProperty("publisher", out var pubEl) ? pubEl.GetString() ?? "" : "";
-                    var loc = hasParams && pEl.TryGetProperty("installLocation", out var locEl) ? locEl.GetString() ?? "" : "";
-                    var junk = await _engine.ScanJunkByNameAsync(name, pub, loc, ev => PushEvent("progress", ev));
-                    SendResponse(reqId, true, junk);
-                    break;
-                }
-
-                case "junk.clean":
-                {
-                    var ids = hasParams && pEl.TryGetProperty("junkIds", out var idsEl)
-                        ? idsEl.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToList()
-                        : new List<string>();
-                    var targetName = hasParams && pEl.TryGetProperty("targetName", out var tnEl) ? tnEl.GetString() ?? "" : "";
-                    var res = await _engine.CleanJunkAsync(ids, targetName, allowReal: true,
-                        ev => PushEvent("progress", ev));
-                    SendResponse(reqId, true, res);
-                    break;
-                }
-
-                case "recovery.list":
-                {
-                    var items = await Task.Run(RollbackTrashService.ListAllRecoveryItems);
-                    SendResponse(reqId, true, items);
-                    break;
-                }
-
-                case "recovery.restore":
-                {
-                    var filePath = hasParams && pEl.TryGetProperty("filePath", out var fpEl) ? fpEl.GetString() ?? "" : "";
-                    var kind = hasParams && pEl.TryGetProperty("kind", out var kEl) ? kEl.GetString() ?? "" : "";
-                    var apply = hasParams && pEl.TryGetProperty("apply", out var apEl) && apEl.GetBoolean();
-                    var res = await _engine.RestoreRecoveryAsync(filePath, kind, apply, allowReal: true);
-                    SendResponse(reqId, true, res);
-                    break;
-                }
-
-                default:
-                    SendResponse(reqId, false, null, $"未知方法: {method}");
-                    break;
+                if (_closed) return;
+                png = await Task.Run(() => _engine.GetAppRealIconPng(id));
             }
+            finally { _iconWorkers.Release(); }
+            if (_closed) return;
+            e.Response = png is { Length: > 0 }
+                ? env.CreateWebResourceResponse(new MemoryStream(png, writable: false), 200, "OK",
+                    "Content-Type: image/png\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store")
+                : env.CreateWebResourceResponse(Stream.Null, 404, "Not Found", "Cache-Control: no-store");
         }
         catch (Exception ex)
         {
-            SendResponse(reqId, false, null, ex.Message);
-        }
-    }
-
-    private static bool TryGetAllowedDevUri(out Uri? devUri)
-    {
-        devUri = null;
-        var dev = Environment.GetEnvironmentVariable("OU_DEV_URL");
-        if (string.IsNullOrWhiteSpace(dev) || !Uri.TryCreate(dev, UriKind.Absolute, out var parsed))
-            return false;
-
-        if (!parsed.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) &&
-            !parsed.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        // Release 构建严格限制 OU_DEV_URL 仅允许本机回环地址，防止外部网页劫持 WebView2 特权消息桥
-#if !DEBUG
-        if (!parsed.IsLoopback)
-            return false;
-#endif
-        devUri = parsed;
-        return true;
-    }
-
-    private static bool IsAllowedOrigin(string? rawUri)
-    {
-        if (string.IsNullOrWhiteSpace(rawUri) || !Uri.TryCreate(rawUri, UriKind.Absolute, out var uri))
-            return false;
-
-        if (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) &&
-            uri.Host.Equals("app.local", StringComparison.OrdinalIgnoreCase) &&
-            uri.IsDefaultPort)
-            return true;
-
-        if (TryGetAllowedDevUri(out var devUri) && devUri != null)
-        {
-            return uri.Scheme.Equals(devUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
-                   uri.Host.Equals(devUri.Host, StringComparison.OrdinalIgnoreCase) &&
-                   uri.Port == devUri.Port;
-        }
-
-        return false;
-    }
-
-    private static bool OpenFolderSafe(string rawPath)
-    {
-        var p = SafetyGate.CanonicalizePath(rawPath);
-        if (string.IsNullOrEmpty(p) || p.StartsWith(@"\\", StringComparison.Ordinal))
-            return false;
-
-        // 仅允许自动创建 OpenUninstall 自身数据目录，严禁通过 WebView 消息在任意磁盘位置创建目录
-        var allowedAutoCreate = new[]
-        {
-            SafetyGate.CanonicalizePath(CorePaths.TrashRootDir),
-            SafetyGate.CanonicalizePath(CorePaths.BackupRootDir),
-            SafetyGate.CanonicalizePath(CorePaths.LogsDir),
-            SafetyGate.SandboxDir
-        };
-
-        if (!Directory.Exists(p))
-        {
-            if (allowedAutoCreate.Any(a => !string.IsNullOrEmpty(a) && a.Equals(p, StringComparison.OrdinalIgnoreCase)))
-                Directory.CreateDirectory(p);
-            else
-                return false;
-        }
-
-        var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
-        psi.ArgumentList.Add(p);
-        using var proc = Process.Start(psi);
-        return proc != null;
-    }
-
-    private static bool TrySelectFileInExplorer(string filePath)
-    {
-        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
-            return false;
-
-        var pidl = IntPtr.Zero;
-        try
-        {
-            pidl = ILCreateFromPathW(filePath);
-            if (pidl == IntPtr.Zero)
-                return false;
-
-            // Vista+ 官方约定：cidl == 0 且 apidl == NULL 时，SHOpenFolderAndSelectItems 自动打开父目录并选中该 PIDL 项，
-            // 完全绕过 explorer.exe /select, 按逗号切分参数的限制（支持逗号、空格与 Unicode 路径）
-            var hr = SHOpenFolderAndSelectItems(pidl, 0, IntPtr.Zero, 0);
-            return hr >= 0;
-        }
-        catch
-        {
-            return false;
+            if (_closed) return;
+            AuditLogService.WriteCrash("WebResource", ex);
+            try
+            {
+                e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(Stream.Null, 500,
+                    "Internal Server Error", "Cache-Control: no-store");
+            }
+            catch (Exception error) { Fail("WebResourceResponse", error); }
         }
         finally
         {
-            if (pidl != IntPtr.Zero)
-                ILFree(pidl);
+            try { deferral?.Complete(); }
+            catch (Exception ex) { if (!_closed) Fail("WebResourceDeferral", ex); }
         }
-    }
-
-    private static bool RevealPath(string rawPath)
-    {
-        var p = SafetyGate.CanonicalizePath(rawPath);
-        if (string.IsNullOrEmpty(p) || p.StartsWith(@"\\", StringComparison.Ordinal))
-            return false;
-
-        if (File.Exists(p))
-        {
-            if (TrySelectFileInExplorer(p))
-                return true;
-
-            var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
-            // 必须拆分两个参数：若把 "/select," + p 合并在一个含空格 ArgumentList 项中，.NET 会将整体加引号导致 explorer /select 失效
-            psi.ArgumentList.Add("/select,");
-            psi.ArgumentList.Add(p);
-            using var proc = Process.Start(psi);
-            return proc != null;
-        }
-        if (Directory.Exists(p))
-        {
-            var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
-            psi.ArgumentList.Add(p);
-            using var proc = Process.Start(psi);
-            return proc != null;
-        }
-        return false;
     }
 }

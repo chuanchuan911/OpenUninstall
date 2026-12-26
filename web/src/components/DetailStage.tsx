@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Check,
   Copy,
   FolderOpen,
+  Info,
   Layers,
   Play,
-  ShieldCheck,
   Sparkles,
   Trash2,
   X,
@@ -15,13 +15,16 @@ import {
 import type { AppItem } from "../types";
 import { formatSizeKb } from "../lib/themes";
 import { bridge } from "../lib/bridge";
+import { getBatchPlan, isCriticalApp, isOculus } from "../lib/safetyLogic";
 import { AppIcon } from "./AppIcon";
+import { useReviewPage } from "./useReviewPage";
 
 interface DetailStageProps {
   focusedApp: AppItem | null;
   selectedApps: AppItem[];
   defaultSilent: boolean;
   defaultAutoJunk: boolean;
+  actionsBlocked: boolean;
   onRemoveFromSelection: (id: string) => void;
   onClearSelection: () => void;
   onUninstall: (apps: AppItem[], silent: boolean) => void;
@@ -33,6 +36,8 @@ export function DetailStage({
   focusedApp,
   selectedApps,
   defaultSilent,
+  defaultAutoJunk,
+  actionsBlocked,
   onRemoveFromSelection,
   onClearSelection,
   onUninstall,
@@ -43,6 +48,14 @@ export function DetailStage({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const isBatchMode = selectedApps.length >= 2;
+  const queue = useReviewPage(selectedApps.length, "待处理队列");
+  const targets = useMemo(() => selectedApps.length ? selectedApps : focusedApp ? [focusedApp] : [],
+    [selectedApps, focusedApp]);
+  const standard = useMemo(() => getBatchPlan(targets, false), [targets]);
+  const primary = useMemo(() => defaultSilent ? getBatchPlan(targets, true) : standard,
+    [targets, defaultSilent, standard]);
+  const reason = primary.reason || standard.reason;
+  const notice = reason && <p role="alert" className="text-[12px] break-words" style={{ color: "var(--warning)" }}>{reason}</p>;
 
   useEffect(() => {
     if (!focusedApp || isBatchMode) {
@@ -56,15 +69,22 @@ export function DetailStage({
       .then((res) => {
         if (alive && res) setCert(res);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) onToast("读取证书主体失败");
+      });
     return () => {
       alive = false;
     };
-  }, [focusedApp?.id, isBatchMode]);
+  }, [focusedApp, isBatchMode, onToast]);
 
   const copyText = async (key: string, label: string, val: string) => {
     if (!val) return;
-    await bridge.copyText(val);
+    try {
+      await bridge.copyText(val);
+    } catch (err) {
+      onToast("复制失败：" + (err instanceof Error ? err.message : String(err)));
+      return;
+    }
     setCopiedKey(key);
     onToast(`已复制${label}`);
     setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1400);
@@ -72,10 +92,8 @@ export function DetailStage({
 
   // Multi-select Batch Staging Studio (Zero Overlapping Floating Bars!)
   if (isBatchMode) {
-    const orderedSelected = [...selectedApps].sort((a, b) => b.sizeKb - a.sizeKb);
+    const orderedSelected = selectedApps;
     const totalKb = orderedSelected.reduce((acc, a) => acc + Math.max(0, a.sizeKb), 0);
-    const hasCriticalInBatch = orderedSelected.some((a) => a.isProtected || a.riskLevel === "critical");
-    const primaryBatchSilent = defaultSilent && !hasCriticalInBatch;
     return (
       <aside
         className="w-[43%] min-w-[380px] max-w-[540px] shrink-0 flex flex-col h-full overflow-hidden"
@@ -134,18 +152,25 @@ export function DetailStage({
                 className="text-[34px] font-semibold tracking-[-0.03em] tabular-nums leading-tight mt-1"
                 style={{ color: "var(--ink-primary)" }}
               >
-                释放 {formatSizeKb(totalKb)}
+                合计占用约 {formatSizeKb(totalKb)}
               </div>
               <p className="text-[12.5px] mt-1.5 leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
-                按顺序自动备份注册表并静默卸载，全部结束后一次性调用 BCU 深度引擎清扫所有残留。
+                逐项执行确认页中的卸载计划。{defaultAutoJunk ? "卸载后将扫描残留，清理前请逐项复核。" : "卸载后默认不扫描残留。"}
               </p>
             </div>
 
             {/* Primary Batch Action Stack */}
             <div className="space-y-2.5">
+              {notice}
+              {selectedApps.some(isCriticalApp) && (
+                <p role="alert" className="text-[12px]" style={{ color: "var(--warning)" }}>
+                  高危组件须单独确认。请先将其移出队列，否则宿主会拒绝整批卸载。
+                </p>
+              )}
               <button
                 type="button"
-                onClick={() => onUninstall(selectedApps, primaryBatchSilent)}
+                disabled={actionsBlocked || !!primary.reason}
+                onClick={() => onUninstall(selectedApps, primary.effectiveSilent)}
                 className="w-full h-11 rounded-xl font-medium text-[13.5px] flex items-center justify-center gap-2 transition-opacity hover:opacity-92 cursor-pointer"
                 style={{
                   backgroundColor: "var(--danger)",
@@ -154,14 +179,13 @@ export function DetailStage({
               >
                 <Zap className="w-4 h-4" />
                 <span>
-                  {primaryBatchSilent
-                    ? `极速静默批量卸载 (${selectedApps.length})`
-                    : `批量交互式卸载 (${selectedApps.length})`}
+                  查看批量卸载计划 ({selectedApps.length})
                 </span>
               </button>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
+                  disabled={actionsBlocked || !!standard.reason}
                   onClick={() => onUninstall(selectedApps, false)}
                   className="h-9.5 rounded-xl border text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   style={{
@@ -175,6 +199,7 @@ export function DetailStage({
                 </button>
                 <button
                   type="button"
+                  disabled={actionsBlocked}
                   onClick={() => onScanJunk(selectedApps)}
                   className="h-9.5 rounded-xl border text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   style={{
@@ -194,8 +219,9 @@ export function DetailStage({
               <div className="text-[11.5px] font-medium mb-2" style={{ color: "var(--ink-muted)" }}>
                 待处理队列
               </div>
-              <div className="divide-y" style={{ borderColor: "var(--hairline)" }}>
-                {orderedSelected.map((a) => (
+              {queue.controls}
+              <div key={queue.start} className="divide-y" style={{ borderColor: "var(--hairline)" }}>
+                {orderedSelected.slice(queue.start, queue.end).map((a) => (
                   <div
                     key={a.id}
                     className="py-2.5 flex items-center gap-3"
@@ -216,6 +242,7 @@ export function DetailStage({
                       className="p-1 rounded hover:opacity-80 cursor-pointer"
                       style={{ color: "var(--ink-muted)" }}
                       title="移出队列"
+                      aria-label={`移出队列 ${a.name}`}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -229,8 +256,8 @@ export function DetailStage({
             className="pt-4 border-t flex items-center gap-2 text-[11.5px]"
             style={{ borderColor: "var(--hairline)", color: "var(--ink-muted)" }}
           >
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--success)" }} />
-            <span>三态安全闸门护航 · 卸载前自动注册表无损备份 · 残留可随时一键回滚</span>
+            <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>各应用的备份范围见执行计划，备份无法替代重新安装。</span>
           </div>
         </div>
       </aside>
@@ -258,7 +285,8 @@ export function DetailStage({
     );
   }
 
-  // Single App Editorial Detail Stage
+  const command = primary.reason ? "" : primary.entries[0].plan?.command ?? "";
+  const critical = isCriticalApp(focusedApp);
   return (
     <aside
       className="w-[43%] min-w-[380px] max-w-[540px] shrink-0 flex flex-col h-full overflow-hidden"
@@ -291,30 +319,14 @@ export function DetailStage({
                   </>
                 )}
               </div>
-              {cert?.certPublisher && (
+              {/* Even older hosts reporting a valid certificate chain did not verify the file signature. */}
+              {cert?.certPublisher?.trim() && (
                 <div
-                  className="inline-flex items-center gap-1.5 text-[11.5px] mt-2"
-                  style={{
-                    color:
-                      cert.certValid === false
-                        ? "var(--danger)"
-                        : cert.certValid === true
-                        ? "var(--success)"
-                        : "var(--ink-muted)",
-                  }}
+                  className="text-[11.5px] break-words mt-2"
+                  style={{ color: "var(--ink-muted)" }}
                 >
-                  {cert.certValid === false ? (
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                  ) : (
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {cert.certValid === false
-                      ? `数字签名未通过校验：${cert.certPublisher}`
-                      : cert.certValid === true
-                      ? `数字签名已验证：${cert.certPublisher}`
-                      : `签名主体：${cert.certPublisher}`}
-                  </span>
+                  <span>证书主体（未核验文件签名） · {cert.certPublisher}</span>
+                  {cert.certValid === false && <p style={{ color: "var(--danger)" }}>证书链校验未通过</p>}
                 </div>
               )}
             </div>
@@ -362,52 +374,45 @@ export function DetailStage({
           </div>
 
           {/* Risk Notice for Hardware Drivers / Core System / Shared Runtimes */}
-          {focusedApp.riskLevel && focusedApp.riskLevel !== "normal" && (
+          {!isOculus(focusedApp) && (critical || focusedApp.riskLevel === "caution") && (
             <div
               className="rounded-xl border px-3.5 py-2.5 flex items-start gap-2.5 text-[12px] leading-relaxed"
               style={{
                 backgroundColor:
-                  focusedApp.riskLevel === "critical" ? "var(--danger-soft)" : "var(--warning-soft)",
+                  critical ? "var(--danger-soft)" : "var(--warning-soft)",
                 borderColor:
-                  focusedApp.riskLevel === "critical"
+                  critical
                     ? "color-mix(in srgb, var(--danger) 35%, transparent)"
                     : "color-mix(in srgb, var(--warning) 35%, transparent)",
-                color: focusedApp.riskLevel === "critical" ? "var(--danger)" : "var(--warning)",
+                color: critical ? "var(--danger)" : "var(--warning)",
               }}
             >
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{focusedApp.riskReason}</span>
+              <span>{focusedApp.riskReason || (critical ? "受保护组件，请谨慎卸载" : "请谨慎卸载")}</span>
             </div>
           )}
 
           {/* Confident Action Row */}
-          {(() => {
-            const isCriticalSingle = focusedApp.isProtected || focusedApp.riskLevel === "critical";
-            const primarySilent = defaultSilent && !isCriticalSingle;
-            return (
           <div className="space-y-2.5">
+            {notice}
             <button
               type="button"
-              onClick={() => onUninstall([focusedApp], primarySilent)}
+              disabled={actionsBlocked || !!primary.reason}
+              onClick={() => onUninstall([focusedApp], primary.effectiveSilent)}
               className="w-full h-10.5 rounded-xl font-medium text-[13.5px] flex items-center justify-center gap-2 transition-opacity hover:opacity-92 cursor-pointer"
               style={{
                 backgroundColor: "var(--danger)",
                 color: "#ffffff",
               }}
             >
-              {primarySilent && focusedApp.quietPossible ? <Zap className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
-              <span>
-                {primarySilent && focusedApp.quietPossible
-                  ? "极速静默卸载并扫残留"
-                  : isCriticalSingle
-                  ? "交互式卸载（高危组件）"
-                  : "卸载并自动清扫残留"}
-              </span>
+              {primary.effectiveSilent && focusedApp.quietPossible ? <Zap className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
+              <span>{critical ? "查看高危组件卸载计划" : "查看卸载计划"}{defaultAutoJunk ? " · 卸载后扫描残留" : ""}</span>
             </button>
 
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
+                disabled={actionsBlocked || !!standard.reason}
                 onClick={() => onUninstall([focusedApp], false)}
                 className="h-9.5 rounded-xl border text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 style={{
@@ -421,6 +426,7 @@ export function DetailStage({
               </button>
               <button
                 type="button"
+                disabled={actionsBlocked}
                 onClick={() => onScanJunk([focusedApp])}
                 className="h-9.5 rounded-xl border text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 style={{
@@ -434,8 +440,6 @@ export function DetailStage({
               </button>
             </div>
           </div>
-            );
-          })()}
 
           {/* Quiet Key-Value Spec Rows (Borderless Hairlines) */}
           <div className="divide-y" style={{ borderColor: "var(--hairline)" }}>
@@ -462,17 +466,11 @@ export function DetailStage({
               mono
             />
             <SpecRow
-              label="卸载指令"
-              value={focusedApp.quietUninstallString || focusedApp.uninstallString || "无"}
-              canCopy={Boolean(focusedApp.quietUninstallString || focusedApp.uninstallString)}
+              label="默认计划指令"
+              value={command || "无可用计划"}
+              canCopy={Boolean(command)}
               copied={copiedKey === "cmd"}
-              onCopy={() =>
-                copyText(
-                  "cmd",
-                  "卸载指令",
-                  focusedApp.quietUninstallString || focusedApp.uninstallString
-                )
-              }
+              onCopy={() => copyText("cmd", "卸载指令", command)}
               mono
             />
             <SpecRow
@@ -491,8 +489,8 @@ export function DetailStage({
           className="pt-4 border-t flex items-center gap-2 text-[11.5px]"
           style={{ borderColor: "var(--hairline)", color: "var(--ink-muted)" }}
         >
-          <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--success)" }} />
-          <span>卸载前自动全类型无损备份注册表，残留移入可回滚批次回收站</span>
+          <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>备份范围见确认页，备份不能恢复完整应用。清理残留后请检查恢复记录。</span>
         </div>
       </div>
     </aside>

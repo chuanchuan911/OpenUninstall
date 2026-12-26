@@ -1,33 +1,47 @@
-# Security Policy
+# 安全与恢复说明
 
-OpenUninstall performs privileged file-system, registry, and process operations on Windows. Safety and recoverability are treated as first-class correctness requirements.
+本文适用于 `main` 分支的 OpenUninstall 2.0.1 修订版。此前发布的 v2.0.1 便携包不包含本轮复审修复。请按实际使用的包核对行为，保留独立的数据备份和可用的重装途径。
 
-## Security Architecture Highlights
+## 执行前先核对
 
-- **Fail-Closed `SafetyGate`**: Permanently blocks deletion of Windows core directories, boot/EFI files, `.sys` kernel drivers (and directories containing them or unreadable subdirectories), Windows services (`ServiceEntry`), MSI Installer databases, COM `Interface`/`ShellEx`/`PersistentHandler`, executable association subtrees (`exefile`, `.exe`, `lnkfile`, `batfile`, etc.), Explorer shell menu containers, shared top-level vendor registry roots, cross-account user profile containers (`C:\Users\*`, `HKEY_USERS\<SID>`), device/UNC/ADS paths, and unresolvable or circular NTFS reparse points (`Volume{GUID}`, `GLOBALROOT`, >260-char ancestor junctions).
-- **Non-Destructive Recovery**:
-  - Pre-uninstall registry keys are snapshotted losslessly (`.regbak.json`, Fail-Closed on unsupported types or access errors) before invoking uninstallers.
-  - Residue files and registry entries are moved/backed up into isolated timestamped batches (`manifest.json`) with conflict checks that refuse to overwrite newly created files on restore.
-  - Same-volume locked files fail atomically without falling back to partial copy-and-delete.
-- **Process & WebView2 Isolation**:
-  - `SimpleDelete` and destructive `cmd.exe`/`powershell.exe` uninstall commands are intercepted and routed through `SafetyGate` + rollback trash.
-  - Release builds restrict `OU_DEV_URL` to loopback origins, enforce `NavigationStarting` & `FrameNavigationStarting` origin allowlists, disable host objects, and validate WebView2 RPC origins.
-- **Zero Telemetry**: OpenUninstall makes no outbound network requests and collects no user analytics.
+- 从可信位置运行完整便携包，避免使用其他账户可改写的程序、辅助器、网页资源或恢复目录。尽量用普通用户权限。提权、切换账户或更改数据路径后，应重新检查目标、安装范围和备份位置。
+- 卸载计划会显示命令、权限提示和预计备份范围。引擎在执行前刷新列表、核对计划，核对项包括注册信息及部分文件元数据。计划令牌不能鉴别程序来源。界面读取的证书主体也不能证明文件签名有效。
+- 风险分级依赖登记信息、名称和路径等线索，可能漏判或误判。卸载驱动、安全软件及共享运行库可能引起蓝屏、断网或其他程序无法运行。受保护的目标不能用 `--force-critical` 解锁。允许处理的高危项须单独确认并采用交互方式。
+- 对厂商卸载器、商店、Steam 和包管理器，实际修改由相应程序或系统执行。它们可能联网、请求提权、删除用户数据或要求重启。OpenUninstall 的路径与注册表检查无法限制这些外部进程的全部行为。优先请求静默或选择标准计划都不能保证是否弹窗。
+- 进程等待使用 Windows Job Object，并在 UAC 等场景尝试跟踪后代进程。短命进程、跨权限进程和外部客户端可能使跟踪不完整。超时或停止等待后，程序可能继续运行。请先核实状态，再考虑重试或清理。遇到退出码 `3010`，重启后复查。
 
-## Known Residual Boundaries
+## 直接操作与残留清理
 
-- **Third-Party Official Uninstallers**: When OpenUninstall launches a vendor's own official uninstaller executable (MSI, NSIS, Inno, Store, etc.), the internal actions performed by that vendor executable are governed by the vendor installer itself.
-- **Bounded `.sys` Scan Budget**: `SafetyGate.DirectoryContainsKernelDriver` enforces a bounded budget (`100,000` files / `1.5s`) to keep UI responsiveness intact on massive directories.
-- **Windows Symbolic Links vs. Junctions**: Automated CI and non-elevated tests exercise real NTFS junctions (`mklink /J`); elevated testing is recommended when modifying reparse-point logic.
+`SimpleDelete` 以及能核实为仅递归移除指定安装目录的部分 CMD 或 PowerShell 命令，会按计划尝试整目录回收。无法核实范围的脚本可能被拒绝。**确认这类卸载计划本身就可能移走整个目录**，包括其中的存档和个人文件。残留列表的手选规则只适用于后续清理。
 
-## Reporting a Vulnerability
+- `SafetyGate` 检查本地路径、受保护的系统和用户目录、引导文件、驱动、注册表关键分支及容器等。整目录安全检查默认最多枚举 100,000 项（文件和目录合计），时间预算为 1,500 毫秒。发现 `.sys`、重解析点、离线占位项，或因权限、预算等原因无法完成检查时，会拒绝整目录操作。这一预算仅针对该项检查。
+- 检测到目标或相关应用仍然存在时，会暂停相应清理。已知共享位置、受保护子项和冲突的归属证据也可能阻止操作。残留清理不执行外部清理命令，不删除 Windows 服务、计划任务或浏览器插件。普通启动项需核对身份并手选。
+- 按名称查找不默认勾选。卸载后也只有符合条件的高置信文件和注册表值可能预选，整目录、整键和 Classes 项须另行复核。选择父项会涉及其全部内容，扫描结果未必列出每个子项。来源缺失、扫描不完整或检查后对象变化均可能影响判断。
+- 清理前会重新检查已安装的应用、所选对象和内容记录，复查范围包含生成候选时启用的磁盘扫描。任何已启用的软件来源报告读取不完整时，暂停整目录回收和残留清理。相关来源刷新失败时，厂商卸载结果也需要人工核实。进程间互斥用于协调本工具发起的操作，无法阻止其他程序并发修改。一次批处理可能部分成功，请逐项查看结果。
 
-If you discover a `SafetyGate` bypass, registry corruption vector, rollback data-loss bug, or command-injection issue:
+## 哪些内容可以恢复
 
-1. **Please do not open a public issue with exploit details for unpatched critical bugs.**
-2. Use GitHub's **Private Vulnerability Reporting** ("Security" tab -> "Report a vulnerability") on this repository, or contact the maintainer with:
-   - Affected file/component and exact reproduction steps
-   - Windows version & elevation context (standard user vs. Administrator)
-   - Expected vs. actual behavior and impact assessment
+| 记录 | 保存范围与限制 |
+| --- | --- |
+| `backups/` 中的 `*.regbak.json` | 计划包含卸载注册表项时，在启动卸载器前备份该键及子键。备份失败会中止该项。没有对应注册表项的计划可能不生成此记录。快照记录键、支持的值和视图，未保存访问控制、所有者、时间戳或应用文件。 |
+| `trash/` 下的批次 `manifest.json` 和配套内容 | 记录本工具直接移走的文件、目录，或清理时备份的注册表键和值。回收站接管的卸载还可能把卸载登记键纳入同一批次。必须保留整个批次。厂商卸载器自行改动的其他内容不在该记录内。 |
 
-Confirmed P0/P1 safety issues will be prioritized with regression tests added to `src/OpenUninstall.Tests/CoreEngineTests.cs`.
+注册表快照支持可按原数据重建的 `REG_SZ`、`REG_EXPAND_SZ`、`REG_MULTI_SZ`、`REG_DWORD`、`REG_QWORD`、`REG_BINARY` 和 `REG_NONE`。遇到不支持的类型、损坏数据或不可读子项，备份可能失败。注册表按缺失项补写，已有不同值会产生冲突。事务或权限检查失败时请保留备份。
+
+文件同卷优先重命名，遇到占用等错误不会改走复制删除。跨卷转移需额外空间，复制后核对内容，命名数据流、多重硬链接、自定义访问控制或不支持的属性可能导致拒绝。原位置已存在时可能冲突。断电、磁盘故障和并发写入都可能留下未完成的批次。文件、注册表及整个批次之间没有统一事务。
+
+1. 使用原账户和数据目录，在「恢复」或 `oucli history` 中核实记录。只使用自己生成且可信的备份。新格式的内容摘要用于发现变化，无法证明来源，旧记录可能缺少摘要。
+2. 桌面版须先预演同一记录，确认还原时宿主会复核。CLI 建议先用 `oucli restore --in <记录完整路径> --allow-real --json` 预演。CLI 加上 `--apply` 就会请求执行，不要求已有预演。
+3. 检查失败明细、现有文件和剩余备份。遇到「清理中断，需检查」、冲突或部分成功，请保留原件、清单及所有副本，避免为通过检查而删除新文件或修改清单。补回卸载登记键可能只让列表重新出现条目，应用本身仍需重装。
+
+## 本地数据、界面与签名
+
+默认数据存放在 `%LOCALAPPDATA%\OpenUninstall`，包括缓存、WebView2 用户数据、备份、回收站及 `logs/`。`OU_DATA_ROOT`、`OU_TRASH_ROOT`、`OU_BACKUP_ROOT` 和 `OU_LOGS_ROOT` 可改变这些位置。扫描或预演也可能生成缓存和诊断记录。控制台输出、崩溃日志、截图、旧日志和备份可能含隐私数据，请勿直接公开。
+
+Release 使用本地 `wwwroot` 页面，忽略 `OU_DEV_URL`。仅非提权、非自动化的 Debug 宿主可使用本机回环开发源。宿主限制导航、资源请求与消息来源，禁用 WebView2 宿主对象。开发源及截图、离屏模式下的消息接口限制了卸载、清理和还原，仍能读取本机信息。请仅使用可信开发服务。
+
+默认构建和仓库工作流均跳过本项目的代码签名。可选本地签名只处理主程序和 CLI。ZIP 的 SHA-256 可用于对照可信摘要检查文件一致性，不能证明发布者身份或所含程序安全。
+
+## 私下报告漏洞
+
+请勿在公开 Issue 中披露未修复漏洞的利用细节。优先通过仓库的 [Security 页面](https://github.com/chuanchuan911/OpenUninstall/security) 使用「Report a vulnerability」（如已启用），或私下联系维护者。请提供版本与来源、Windows 版本和权限、受影响组件、使用虚构数据的最小复现步骤、预期与实际结果及影响。移除用户名、应用清单、绝对路径、密钥和私人文件内容。

@@ -1,7 +1,7 @@
 ﻿/*
     Copyright (c) 2018 Marcin Szeniak (https://github.com/Klocman/)
     Apache License Version 2.0
-    Modified by OpenUninstall (2026): return ERROR_FUNCTION_FAILED instead of ERROR_SUCCESS when /uninstall throws an unexpected exception.
+    Modified by OpenUninstall (2026): make the helper query-only and explicitly report unsupported removal.
 */
 
 using System;
@@ -30,30 +30,20 @@ namespace OculusHelper
                 }
                 catch (IOException ex)
                 {
-                    LogWriter.WriteExceptionToLog(ex);
-                    return (int)HelperTools.ExtractHrefCode(ex);
+                    Console.Error.WriteLine(ex.Message);
+                    return ex.HResult != 0 ? ex.HResult : (int)ResultWin32.ERROR_FUNCTION_FAILED;
                 }
                 catch (Exception ex)
                 {
-                    LogWriter.WriteExceptionToLog(ex);
+                    Console.Error.WriteLine(ex.Message);
                     return (int)ResultWin32.ERROR_FUNCTION_FAILED;
                 }
 
             if (args.Length == 2 && string.Equals(args[0], @"/uninstall", StringComparison.OrdinalIgnoreCase))
-                try
-                {
-                    OculusManager.RemoveApp(args[1]);
-                    return (int)ResultWin32.ERROR_SUCCESS;
-                }
-                catch (IOException ex)
-                {
-                    return (int)HelperTools.ExtractHrefCode(ex);
-                }
-                catch (Exception ex)
-                {
-                    LogWriter.WriteExceptionToLog(ex);
-                    return (int)ResultWin32.ERROR_FUNCTION_FAILED;
-                }
+            {
+                Console.Error.WriteLine("Automatic Oculus removal is unsupported. Please uninstall manually in the official Meta Quest / Oculus client.");
+                return (int)ResultWin32.ERROR_NOT_SUPPORTED;
+            }
 
             return (int)ResultWin32.ERROR_BAD_ARGUMENTS;
         }
