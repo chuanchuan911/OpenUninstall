@@ -44,3 +44,5 @@ git diff --check -- .github docs/audit/ci.md
 [首次运行](https://github.com/chuanchuan911/OpenUninstall/actions/runs/51978413966)的构建成功，核心测试 559/560。Windows Server 2025 上的 C → D 目录搬迁在首次移动时返回拒绝，原断言没有提供具体原因。后续为往返测试增加了阶段、错误码和代码位置诊断，并在返回方向同样校验暂存回调、发布路径和源消失。新增两例检查父目录索引属性不同时的内容、属性和时间精度。本机 C → G 和 G → C 两组专项测试各 59/59。托管环境的完整结果按[主分支提交](https://github.com/chuanchuan911/OpenUninstall/actions/workflows/ci.yml?query=branch%3Amain)单独核对。
 
 首次运行还提示部分外部 Action 依赖弃用的 Node 20。核对六个外部 Action 的入口后改用 Node 24 版本，固定到具体提交，检查脚本拒绝浮动引用。主分支运行不触发标签发布。
+
+[第二轮](https://github.com/chuanchuan911/OpenUninstall/actions/runs/51979572228)中，同一个目录用例及两项新增用例都在核对暂存副本的访问控制列表时停止。`TransferByCopy` 第 75 行调用 `Verify`，随后在 `TransferMetadata.Read` 第 78 行拒绝显式访问规则或受保护的 DACL。三次均已完成暂存，原件仍在，目标均未发布。原夹具直接沿用工作区父目录的权限，无法保证新建对象只带继承规则。测试现只对每次新建的随机父目录设置当前用户可继承的权限，保留跨盘路径以及产品原有的拒绝条件。详见[跨卷复核](transfer.md)。

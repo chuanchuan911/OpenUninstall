@@ -51,7 +51,7 @@
 | `src/OpenUninstall.Tests/RegistryAuditTests.cs` | 格式及树完整性、原始类型、视图、冲突和受限权限。只操作临时测试键 |
 | `src/OpenUninstall.Tests/SafetyGateAuditTests.cs` | 重解析点、驱动、保护路径、遍历上限和注册表例外 |
 | `src/OpenUninstall.Tests/StartupIdentityTests.cs` | 模拟启动项枚举、来源变更、重复证据与文件和注册表观察值 |
-| `src/OpenUninstall.Tests/TransferAuditTests.cs` | 真实跨盘和单卷复制路径。核对移动前变化、原件与副本同时变化、锁及冲突 |
+| `src/OpenUninstall.Tests/TransferAuditTests.cs` | 真实跨盘和单卷复制路径。核对移动前变化、原件与副本同时变化、锁、冲突、索引属性和暂存目录显式或受保护的访问规则 |
 | `src/OpenUninstall.Tests/TransferMetadataTests.cs` | 元数据拒绝边界、属性、路径替换和内容原样往返 |
 | `src/OpenUninstall.Tests/UninstallIdentityTests.cs` | 包管理器及 MSI 唯一目标、禁止任意目录接管、退出码与重启 |
 | `src/OpenUninstall.Host.Tests/HostLifetimeTests.cs` | 单实例、提权交接和未完成任务的窗口关闭策略 |

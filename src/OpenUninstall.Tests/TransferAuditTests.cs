@@ -3,6 +3,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -18,13 +20,30 @@ public sealed class TransferAuditTests : IDisposable
     public TransferAuditTests(ITestOutputHelper log)
     {
         var name = "ou-transfer-tests-" + Guid.NewGuid().ToString("N");
-        _sourceRoot = Directory.CreateDirectory(Path.Combine(SafetyGate.SandboxDir, name)).FullName;
+        _sourceRoot = CreateFixtureRoot(SafetyGate.SandboxDir, name);
         var localTemp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp");
         var root = new[] { localTemp, AppContext.BaseDirectory }
             .FirstOrDefault(p => !string.Equals(Path.GetPathRoot(p), Path.GetPathRoot(_sourceRoot), StringComparison.OrdinalIgnoreCase));
         _cross = root != null;
-        _other = Directory.CreateDirectory(Path.Combine(root ?? _sourceRoot, name)).FullName;
+        _other = CreateFixtureRoot(root ?? _sourceRoot, name);
         log.WriteLine($"Source={Path.GetPathRoot(_sourceRoot)}, destination={Path.GetPathRoot(_other)}, physicalCrossVolume={_cross}");
+    }
+
+    private static string CreateFixtureRoot(string parent, string name)
+    {
+        // Hosted workspaces can give newly created directories explicit rules.
+        // Set permissions only on the new fixture parent. All payloads, including
+        // the production-created staging tree, must inherit their ACL naturally.
+        using var user = WindowsIdentity.GetCurrent();
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        acl.AddAccessRule(new FileSystemAccessRule(user.User!, FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        var root = new DirectoryInfo(Path.Combine(parent, name));
+        Assert.False(Path.Exists(root.FullName));
+        root.Create(acl);
+        return root.FullName;
     }
 
     public void Dispose()
@@ -182,6 +201,42 @@ public sealed class TransferAuditTests : IDisposable
             }
             Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(to, paths[2])));
         }
+        Assert.Empty(Directory.GetFileSystemEntries(_other));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void CustomStagedDirectoryPermissionsBlockPublication(bool nested, bool protect)
+    {
+        var source = Path.Combine(_sourceRoot, "original");
+        var child = Directory.CreateDirectory(Path.Combine(source, "nested"));
+        var payload = Path.Combine(child.FullName, "data");
+        File.WriteAllText(payload, "original");
+        var target = Path.Combine(_other, "copy");
+        var changed = false;
+        Assert.False(Transfer(source, target, true, out var saved, (_, staged) =>
+        {
+            var dir = new DirectoryInfo(nested ? Path.Combine(staged, "nested") : staged);
+            var acl = dir.GetAccessControl(AccessControlSections.Access);
+            Assert.False(acl.AreAccessRulesProtected);
+            Assert.Empty(acl.GetAccessRules(true, false, typeof(SecurityIdentifier)));
+            Assert.NotEmpty(acl.GetAccessRules(false, true, typeof(SecurityIdentifier)));
+            using var user = WindowsIdentity.GetCurrent();
+            if (protect) acl.SetAccessRuleProtection(true, true);
+            else acl.AddAccessRule(new FileSystemAccessRule(user.User!, FileSystemRights.Read, AccessControlType.Allow));
+            dir.SetAccessControl(acl);
+            var installed = dir.GetAccessControl(AccessControlSections.Access);
+            Assert.Equal(protect, installed.AreAccessRulesProtected);
+            Assert.NotEmpty(installed.GetAccessRules(true, false, typeof(SecurityIdentifier)));
+            changed = true;
+        }));
+        Assert.True(changed);
+        Assert.Empty(saved);
+        Assert.Equal("original", File.ReadAllText(payload));
+        Assert.False(Path.Exists(target));
         Assert.Empty(Directory.GetFileSystemEntries(_other));
     }
 
